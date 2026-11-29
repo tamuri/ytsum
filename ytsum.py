@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -218,6 +219,7 @@ def fetch_transcript(video_id: str, lang: str, use_cache: bool) -> dict:
             "title": info.get("title") or "",
             "channel": info.get("channel") or info.get("uploader") or "",
             "duration": info.get("duration"),
+            "upload_date": info.get("upload_date"),  # YYYYMMDD
             "language": info.get("language"),
             "chapters": [
                 {"start": int(c.get("start_time") or 0), "title": c.get("title") or ""}
@@ -480,14 +482,59 @@ def render_text(meta: dict, items: list[dict], color: bool) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
-def render_md(meta: dict, items: list[dict]) -> str:
-    out = [f"## [{meta['title']}]({watch_url(meta['id'])})", ""]
+def _yaml_str(s: str) -> str:
+    # A JSON string is a valid YAML double-quoted scalar, which handles colons, quotes, '#', etc.
+    return json.dumps(s, ensure_ascii=False)
+
+
+def _md_escape(s: str) -> str:
+    """Escape characters that would break Markdown link text or emphasis."""
+    return re.sub(r"([\\\[\]*_`])", r"\\\1", s)
+
+
+def _iso_date(yyyymmdd: str | None) -> str | None:
+    if yyyymmdd and re.fullmatch(r"\d{8}", yyyymmdd):
+        return f"{yyyymmdd[:4]}-{yyyymmdd[4:6]}-{yyyymmdd[6:]}"
+    return None
+
+
+def render_frontmatter(meta: dict, video_type: str, created: str) -> str:
+    """Obsidian properties, using the same keys as Obsidian Web Clipper where possible."""
+    lines = [
+        "---",
+        f"title: {_yaml_str(meta['title'])}",
+        f"source: https://www.youtube.com/watch?v={meta['id']}",
+    ]
     if meta.get("channel"):
-        out[0] += f" — {meta['channel']}"
+        lines.append(f"author: {_yaml_str(meta['channel'])}")
+    if published := _iso_date(meta.get("upload_date")):
+        lines.append(f"published: {published}")
+    lines.append(f"created: {created}")
+    if meta.get("duration"):
+        lines.append(f"duration: {_yaml_str(fmt_time(meta['duration']))}")
+    if video_type:
+        lines.append(f"video_type: {_yaml_str(video_type)}")
+    lines += ["tags:", "  - youtube", "  - summary", "---"]
+    return "\n".join(lines)
+
+
+def render_md(meta: dict, video_type: str, items: list[dict], created: str) -> str:
+    header = f"# [{_md_escape(meta['title'])}]({watch_url(meta['id'])})"
+    byline = " · ".join(filter(None, [
+        meta.get("channel") and _md_escape(meta["channel"]),
+        meta.get("duration") and fmt_time(meta["duration"]),
+    ]))
+    out = [render_frontmatter(meta, video_type, created), "", header, ""]
+    if byline:
+        out += [byline, ""]
     for n, it in enumerate(items, 1):
-        out.append(f"{n}. **{it['title']}** — {it['summary']} "
+        prefix = f"{n}. "
+        indent = " " * len(prefix)
+        out.append(f"{prefix}**{_md_escape(it['title'])}** — "
                    f"[▶ {fmt_time(it['start_seconds'])}]({it['url']})")
-    return "\n".join(out) + "\n"
+        out.append(indent + it["summary"])
+        out.append("")
+    return "\n".join(out).rstrip() + "\n"
 
 
 def render_json(meta: dict, video_type: str, items: list[dict]) -> str:
@@ -523,7 +570,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--focus", help="what to focus on instead of the automatic guess, e.g. 'practical tips'")
     p.add_argument("--lang", default="en", help="preferred caption and output language code (default en)")
     p.add_argument("--model", default=DEFAULT_MODEL, help=f"model passed to claude (default {DEFAULT_MODEL})")
-    p.add_argument("--format", choices=["text", "md", "json"], default="text", help="output format")
+    p.add_argument("--format", choices=["md", "text", "json"], default="md",
+                   help="output format: md (Markdown with Obsidian front matter, default), text, json")
     p.add_argument("--transcript-only", action="store_true", help="print the cleaned transcript and exit")
     p.add_argument("--no-cache", action="store_true", help="ignore and overwrite any cached transcript")
     p.add_argument("-v", "--verbose", action="store_true", help="log commands and decisions to stderr")
@@ -595,7 +643,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.format == "json":
             sys.stdout.write(render_json(meta, result["video_type"], items))
         elif args.format == "md":
-            sys.stdout.write(render_md(meta, items))
+            sys.stdout.write(render_md(meta, result["video_type"], items, date.today().isoformat()))
         else:
             color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
             sys.stdout.write(render_text(meta, items, color))

@@ -193,9 +193,33 @@ def test_render_text_plain():
     assert "\033[" not in out
 
 
-def test_render_md_and_json():
+def test_render_md():
     items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
-    assert "[▶ 6:12](https://youtu.be/wjZofJX0v4M?t=372)" in ytsum.render_md(META, items)
+    meta = dict(META, upload_date="20240401")
+    out = ytsum.render_md(meta, "explainer", items, "2026-11-29")
+    assert out.startswith("---\ntitle: \"Transformers\"\n")
+    fm, body = out.split("\n---\n", 1)
+    assert "source: https://www.youtube.com/watch?v=wjZofJX0v4M" in fm
+    assert 'author: "3B1B"' in fm
+    assert "published: 2024-04-01" in fm
+    assert "created: 2026-11-29" in fm
+    assert 'duration: "27:14"' in fm
+    assert "tags:\n  - youtube\n  - summary" in fm
+    assert "# [Transformers](https://youtu.be/wjZofJX0v4M)" in body
+    assert "1. **Attention shares context** — [▶ 6:12](https://youtu.be/wjZofJX0v4M?t=372)\n" \
+           "   Tokens exchange meaning." in body
+
+
+def test_render_md_escapes_awkward_titles():
+    meta = dict(META, title='Song [Official Video]: "live" #1', upload_date=None)
+    out = ytsum.render_md(meta, "", [], "2026-11-29")
+    assert 'title: "Song [Official Video]: \\"live\\" #1"' in out
+    assert "published:" not in out and "video_type:" not in out
+    assert "# [Song \\[Official Video\\]: \"live\" #1](" in out
+
+
+def test_render_json():
+    items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
     j = json.loads(ytsum.render_json(META, "explainer", items))
     assert j["word_count"] == 6 and j["items"][0]["start_seconds"] == 372
 

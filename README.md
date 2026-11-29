@@ -5,15 +5,34 @@ importance, each with a title, a short explanation and a timestamped link. The t
 always 500 words or fewer.
 
 ```
-$ ytsum https://www.youtube.com/watch?v=wjZofJX0v4M
-Transformers, the tech behind LLMs | Deep Learning Chapter 5 — 3Blue1Brown (27:14)
-
-1. Transformers generate text by predict-sample-repeat
-   GPT-style transformer predicts a probability distribution over next tokens, samples
-   one, appends it, and repeats. ...
-   ▶ 1:38  https://youtu.be/wjZofJX0v4M?t=98
-...
+$ ytsum https://www.youtube.com/watch?v=wjZofJX0v4M > "Transformers.md"
 ```
+
+```markdown
+---
+title: "Transformers, the tech behind LLMs | Deep Learning Chapter 5"
+source: https://www.youtube.com/watch?v=wjZofJX0v4M
+author: "3Blue1Brown"
+published: 2024-04-01
+created: 2026-11-29
+duration: "27:14"
+video_type: "Explainer / lecture"
+tags:
+  - youtube
+  - summary
+---
+
+# [Transformers, the tech behind LLMs | Deep Learning Chapter 5](https://youtu.be/wjZofJX0v4M)
+
+3Blue1Brown · 27:14
+
+1. **Transformers generate text by predict-sample-repeat** — [▶ 1:38](https://youtu.be/wjZofJX0v4M?t=98)
+   A GPT-style transformer predicts a probability distribution over next tokens, samples one, ...
+```
+
+The output is Markdown with [Obsidian properties](https://help.obsidian.md/properties)
+(YAML front matter). The keys match Obsidian Web Clipper's, so the notes sit alongside
+clipped pages in a vault.
 
 ## Requirements
 
@@ -41,7 +60,7 @@ ytsum URL [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE]
 | `--focus` | — | Replace the automatic "what matters here" guess, e.g. `--focus "commands used"` |
 | `--lang` | `en` | Preferred caption language *and* output language; foreign-language videos are translated |
 | `--model` | `sonnet` | Passed to `claude --model` |
-| `--format` | `text` | `md` for notes, `json` for scripting |
+| `--format` | `md` | `md` (Markdown + front matter), `text` (terminal layout), `json` (scripting) |
 | `--transcript-only` | | Print the cleaned, timestamped transcript (no `claude` call) |
 | `--no-cache` | | Transcripts are cached in `${XDG_CACHE_HOME:-~/.cache}/ytsum/` |
 
