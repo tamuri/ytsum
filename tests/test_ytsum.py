@@ -1,0 +1,212 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import ytsum  # noqa: E402
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+# --- URL parsing -----------------------------------------------------------
+
+@pytest.mark.parametrize("url", [
+    "wjZofJX0v4M",
+    "https://www.youtube.com/watch?v=wjZofJX0v4M",
+    "https://www.youtube.com/watch?v=wjZofJX0v4M&t=42s&list=PLabc",
+    "youtube.com/watch?v=wjZofJX0v4M",
+    "https://m.youtube.com/watch?v=wjZofJX0v4M",
+    "https://music.youtube.com/watch?v=wjZofJX0v4M",
+    "https://youtu.be/wjZofJX0v4M?si=xyz",
+    "https://www.youtube.com/shorts/wjZofJX0v4M",
+    "https://www.youtube.com/live/wjZofJX0v4M?feature=share",
+    "https://www.youtube.com/embed/wjZofJX0v4M",
+])
+def test_parse_video_id(url):
+    assert ytsum.parse_video_id(url) == "wjZofJX0v4M"
+
+
+@pytest.mark.parametrize("bad", ["", "hello", "https://vimeo.com/12345", "https://www.youtube.com/@channel"])
+def test_parse_video_id_rejects(bad):
+    with pytest.raises(ytsum.YtsumError) as e:
+        ytsum.parse_video_id(bad)
+    assert e.value.code == ytsum.EXIT_USAGE
+
+
+def test_watch_url_and_fmt_time():
+    assert ytsum.watch_url("abc", 0) == "https://youtu.be/abc"
+    assert ytsum.watch_url("abc", 372) == "https://youtu.be/abc?t=372"
+    assert ytsum.fmt_time(5) == "0:05"
+    assert ytsum.fmt_time(372) == "6:12"
+    assert ytsum.fmt_time(3725) == "1:02:05"
+
+
+# --- track choice ------------------------------------------------------------
+
+def meta(manual=(), auto=(), language=None):
+    return {"subtitles": {k: [] for k in manual},
+            "automatic_captions": {k: [] for k in auto},
+            "language": language}
+
+
+def test_prefers_manual_in_lang():
+    assert ytsum.choose_track(meta(["en", "fr"], ["en-orig", "en"], "en"), "en") == ("en", False)
+
+
+def test_manual_regional_variant():
+    assert ytsum.choose_track(meta(["en-GB"], ["en-orig"]), "en") == ("en-GB", False)
+
+
+def test_prefers_original_asr_over_translated():
+    assert ytsum.choose_track(meta([], ["en-orig", "fr", "de"], "en"), "en") == ("en-orig", True)
+
+
+def test_foreign_video_uses_original_language():
+    # German video, auto captions only: use the German original, not machine-translated English.
+    m = meta([], ["de-orig", "en", "fr"], "de")
+    assert ytsum.choose_track(m, "en") == ("de-orig", True)
+    m = meta(["de"], ["de-orig", "en"], "de")
+    assert ytsum.choose_track(m, "en") == ("de", False)
+
+
+def test_ignores_live_chat_and_handles_none():
+    assert ytsum.choose_track(meta(["live_chat"]), "en") is None
+    assert ytsum.choose_track({"subtitles": None, "automatic_captions": None}, "en") is None
+
+
+# --- json3 parsing and blocking ----------------------------------------------
+
+def test_parse_manual_json3():
+    pieces = ytsum.parse_json3(json.loads((FIX / "manual.en.json3").read_text()))
+    assert pieces[0] == (0.0, "The initials GPT stand for Generative Pretrained Transformer.")
+    assert all(a[0] <= b[0] for a, b in zip(pieces, pieces[1:]))
+
+
+def test_parse_auto_json3():
+    pieces = ytsum.parse_json3(json.loads((FIX / "auto.en-orig.json3").read_text()))
+    assert pieces[0][1].startswith("the initials GPT stand for generative")
+    assert all(text and "\n" not in text and "  " not in text for _, text in pieces)
+
+
+def test_parse_strips_tags():
+    data = {"events": [{"tStartMs": 1000, "segs": [{"utf8": "[Music]"}]},
+                       {"tStartMs": 2000, "segs": [{"utf8": "hello [Applause] world"}]}]}
+    assert ytsum.parse_json3(data) == [(2.0, "hello world")]
+
+
+@pytest.mark.parametrize("name", ["manual.en.json3", "auto.en-orig.json3"])
+def test_blocks_reasonable(name):
+    pieces = ytsum.parse_json3(json.loads((FIX / name).read_text()))
+    blocks = ytsum.make_blocks(pieces)
+    starts = [t for t, _ in blocks]
+    assert starts[0] == 0
+    gaps = [b - a for a, b in zip(starts, starts[1:])]
+    assert all(15 <= g <= 45 for g in gaps), gaps
+    # No text lost
+    assert sum(len(t.split()) for _, t in blocks) == sum(len(t.split()) for _, t in pieces)
+
+
+# --- claude output parsing ---------------------------------------------------
+
+def envelope(structured=None, result="", is_error=False):
+    return json.dumps({"type": "result", "is_error": is_error, "result": result,
+                       "structured_output": structured})
+
+
+GOOD = {"video_type": "explainer", "items": [
+    {"title": "Attention shares context", "summary": "Tokens exchange meaning.", "start_seconds": 372},
+    {"title": "Embeddings", "summary": "Words become vectors.", "start_seconds": 100},
+]}
+
+
+def test_parse_claude_structured():
+    out = ytsum.parse_claude_output(envelope(GOOD), max_items=8)
+    assert out["video_type"] == "explainer"
+    assert [i["start_seconds"] for i in out["items"]] == [372, 100]
+
+
+def test_parse_claude_falls_back_to_result_text():
+    out = ytsum.parse_claude_output(envelope(None, json.dumps(GOOD)), max_items=1)
+    assert len(out["items"]) == 1
+
+
+@pytest.mark.parametrize("bad", [
+    "not json",
+    envelope(GOOD, is_error=True),
+    envelope({"items": []}),
+    envelope({"items": [{"title": "x", "summary": "", "start_seconds": 1}]}),
+    envelope({"items": [{"title": "x", "summary": "y", "start_seconds": "12"}]}),
+])
+def test_parse_claude_rejects(bad):
+    with pytest.raises(ValueError):
+        ytsum.parse_claude_output(bad, max_items=8)
+
+
+# --- word limit and timestamps -----------------------------------------------
+
+def item(title_words, summary_words, t=0):
+    return {"title": " ".join(["t"] * title_words), "summary": " ".join(["s"] * summary_words),
+            "start_seconds": t}
+
+
+def test_enforce_word_limit_noop():
+    items = [item(3, 20), item(3, 20)]
+    assert ytsum.enforce_word_limit(items, 500) == items
+
+
+def test_enforce_word_limit_drops_lowest_ranked():
+    items = [item(5, 100, 1), item(5, 100, 2), item(5, 100, 3)]
+    out = ytsum.enforce_word_limit(items, 250)
+    assert [i["start_seconds"] for i in out] == [1, 2]
+    assert ytsum.count_words(out) <= 250
+
+
+def test_enforce_word_limit_truncates_single_item():
+    out = ytsum.enforce_word_limit([item(5, 1000)], 500)
+    assert ytsum.count_words(out) <= 500
+    assert out[0]["summary"].endswith("…")
+
+
+def test_snap_timestamp():
+    starts = [0, 22, 47, 70]
+    assert ytsum.snap_timestamp(47, starts, 100) == 47
+    assert ytsum.snap_timestamp(50, starts, 100) == 47
+    assert ytsum.snap_timestamp(-5, starts, 100) == 0
+    assert ytsum.snap_timestamp(9999, starts, 100) == 70
+    assert ytsum.snap_timestamp(9999, starts, None) == 70
+
+
+# --- rendering ---------------------------------------------------------------
+
+META = {"id": "wjZofJX0v4M", "title": "Transformers", "channel": "3B1B", "duration": 1634}
+
+
+def test_render_text_plain():
+    items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
+    out = ytsum.render_text(META, items, color=False)
+    assert out.startswith("Transformers — 3B1B (27:14)")
+    assert "1. Attention shares context" in out
+    assert "▶ 6:12  https://youtu.be/wjZofJX0v4M?t=372" in out
+    assert "\033[" not in out
+
+
+def test_render_md_and_json():
+    items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
+    assert "[▶ 6:12](https://youtu.be/wjZofJX0v4M?t=372)" in ytsum.render_md(META, items)
+    j = json.loads(ytsum.render_json(META, "explainer", items))
+    assert j["word_count"] == 6 and j["items"][0]["start_seconds"] == 372
+
+
+# --- CLI ---------------------------------------------------------------------
+
+def test_cli_bad_url_exit_code(capsys):
+    assert ytsum.main(["https://example.com"]) == ytsum.EXIT_USAGE
+    assert "not a recognisable" in capsys.readouterr().err
+
+
+def test_cli_missing_dependency(monkeypatch):
+    monkeypatch.setattr(ytsum.shutil, "which", lambda _: None)
+    assert ytsum.main(["wjZofJX0v4M"]) == ytsum.EXIT_MISSING_DEP
