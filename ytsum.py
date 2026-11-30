@@ -192,7 +192,7 @@ def cache_file_for(video_id: str) -> Path:
 def fetch_transcript(video_id: str) -> dict:
     """Download metadata and captions.
 
-    Returns {"meta": {...}, "track": {...}, "pieces": [[t, text], ...]}.
+    Returns {"meta": {...}, "track": {...}, "pieces": [(start_seconds, text), ...]}.
     """
     url = f"https://www.youtube.com/watch?v={video_id}"
     with tempfile.TemporaryDirectory(prefix="ytsum-") as tmp:
@@ -243,7 +243,7 @@ def fetch_transcript(video_id: str) -> dict:
     return {
         "meta": meta,
         "track": {"key": key, "auto": is_auto, "lang": key.removesuffix("-orig").split("-")[0]},
-        "pieces": [[t, text] for t, text in pieces],
+        "pieces": pieces,
     }
 
 
@@ -485,13 +485,13 @@ def _clean_keywords(raw: list[str]) -> list[str]:
     return seen
 
 
-def call_claude(prompt: str, system: str, model: str, max_items: int) -> dict:
+def call_claude(prompt: str, model: str, max_items: int) -> dict:
     cmd = [
         "claude", "-p",
         "--model", model,
         "--output-format", "json",
         "--json-schema", json.dumps(output_schema(max_items)),
-        "--system-prompt", system,
+        "--system-prompt", SYSTEM_PROMPT,
         "--tools", "",
         "--no-session-persistence",
     ]
@@ -658,15 +658,15 @@ def safe_filename(title: str, fallback: str) -> str:
     return name or fallback
 
 
-def save_output(content: str, directory: Path, stem: str, ext: str) -> Path:
-    """Write content to directory/stem.ext without overwriting; adds ' (2)', ' (3)', ... if taken."""
+def save_output(content: str, directory: Path, stem: str) -> Path:
+    """Write content to directory/stem.md without overwriting; adds ' (2)', ' (3)', ... if taken."""
     try:
         directory.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         raise YtsumError(f"cannot create directory {directory}: {e.strerror}") from None
     n = 1
     while True:
-        path = directory / (f"{stem}{ext}" if n == 1 else f"{stem} ({n}){ext}")
+        path = directory / (f"{stem}.md" if n == 1 else f"{stem} ({n}).md")
         try:
             with open(path, "x", encoding="utf-8") as f:
                 f.write(content)
@@ -749,7 +749,7 @@ def get_transcript(video_id: str, use_cache: bool) -> tuple[dict, list[tuple[int
             cache_file.write_text(json.dumps(data))
         except OSError as e:
             say(f"could not write cache: {e}", debug=True)
-    return data, make_blocks([(t, s) for t, s in data["pieces"]])
+    return data, make_blocks(data["pieces"])
 
 
 def summarise(data: dict, blocks: list[tuple[int, str]], vocab: dict[str, int], *, max_items: int,
@@ -769,7 +769,7 @@ def summarise(data: dict, blocks: list[tuple[int, str]], vocab: dict[str, int], 
                           known_keywords=vocab_for_prompt(vocab))
     say(f"transcript: {len(blocks)} blocks, ~{len(prompt.split())} words; calling claude ({model})", debug=True)
     say(f"Summarising with claude ({model}): {transcript_words:,} transcript words, limit {max_words} words…")
-    result = call_claude(prompt, SYSTEM_PROMPT, model, max_items)
+    result = call_claude(prompt, model, max_items)
 
     items, glossary = result["items"], result["glossary"]
     allowed = int(max_words * OVERRUN_ALLOWANCE)
@@ -793,7 +793,7 @@ def write_output(summary: dict, directory: Path | None) -> None:
     meta = summary["meta"]
     content = render_md(summary, date.today().isoformat())
     if directory:
-        print(save_output(content, directory.expanduser(), safe_filename(meta["title"], meta["id"]), ".md"))
+        print(save_output(content, directory.expanduser(), safe_filename(meta["title"], meta["id"])))
     else:
         sys.stdout.write(content)
 

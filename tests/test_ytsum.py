@@ -287,9 +287,9 @@ def test_safe_filename_truncates_on_utf8_boundary():
 
 def test_save_output_never_overwrites(tmp_path):
     d = tmp_path / "new" / "sub"
-    p1 = ytsum.save_output("one", d, "My Video", ".md")
-    p2 = ytsum.save_output("two", d, "My Video", ".md")
-    p3 = ytsum.save_output("three", d, "My Video", ".md")
+    p1 = ytsum.save_output("one", d, "My Video")
+    p2 = ytsum.save_output("two", d, "My Video")
+    p3 = ytsum.save_output("three", d, "My Video")
     assert [p.name for p in (p1, p2, p3)] == ["My Video.md", "My Video (2).md", "My Video (3).md"]
     assert p1.read_text() == "one" and p3.read_text() == "three"
 
