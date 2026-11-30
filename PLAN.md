@@ -4,7 +4,8 @@ Pipeline: `URL → yt-dlp (metadata + json3 captions) → timestamped blocks →
 
 Decisions: single-file Python script run via `uv run --script` (stdlib only); shells out to
 `yt-dlp` and `claude`; default model `sonnet`; foreign-language transcripts are summarised
-in the `--lang` language (default English); 500-word cap enforced by the script, not trusted
+in the `--lang` language (default English); word limit (by default 10% of the transcript, 120–750 words;
+`--max-words` overrides it with any value; glossary included) enforced by the script, not trusted
 to the model.
 
 ## Milestones

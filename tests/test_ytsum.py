@@ -178,6 +178,14 @@ def test_enforce_word_limit_drops_lowest_ranked():
     assert ytsum.count_words(out) <= 250
 
 
+@pytest.mark.parametrize("transcript_words,expected", [
+    (0, 120), (706, 120), (1200, 120), (1500, 150), (2604, 260), (5274, 527),
+    (4000, 400), (7500, 750), (7600, 750), (27000, 750),
+])
+def test_default_word_limit(transcript_words, expected):
+    assert ytsum.default_word_limit(transcript_words) == expected
+
+
 def test_count_words_includes_glossary():
     assert ytsum.count_words([item(2, 3)], [{"term": "big word", "definition": "one two three"}]) == 10
 
@@ -343,3 +351,46 @@ def test_cli_bad_url_exit_code(capsys):
 def test_cli_missing_dependency(monkeypatch):
     monkeypatch.setattr(ytsum.shutil, "which", lambda _: None)
     assert ytsum.main(["wjZofJX0v4M"]) == ytsum.EXIT_MISSING_DEP
+
+
+def test_cli_default_word_limit_scales_with_transcript(monkeypatch, capsys):
+    long_items = {"video_type": "talk", "glossary": [{"term": "x", "definition": " ".join(["d"] * 20)}],
+                  "items": [item(5, 60, n) for n in range(6)]}  # 390 words + glossary
+    data = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
+            "track": {"key": "en", "auto": False, "lang": "en"},
+            "pieces": [[float(n), " ".join(["w"] * 100)] for n in range(25)]}  # 2,500 words -> 250
+    calls = []
+    monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
+    monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
+    monkeypatch.setattr(ytsum, "call_claude", lambda prompt, *a, **k: calls.append(prompt) or long_items)
+    assert ytsum.main(["wjZofJX0v4M", "--format", "json"]) == 0
+    j = json.loads(capsys.readouterr().out)
+    assert j["word_count"] <= 250
+    assert "Word budget (titles + summaries + glossary combined): 212 words" in calls[0]
+    # An explicit --max-words wins over the computed default.
+    assert ytsum.main(["wjZofJX0v4M", "--format", "json", "--max-words", "100"]) == 0
+    assert json.loads(capsys.readouterr().out)["word_count"] <= 100
+
+
+def test_cli_help_renders(capsys):
+    with pytest.raises(SystemExit) as e:
+        ytsum.main(["--help"])
+    assert e.value.code == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert "10% of the transcript's words, at least 120; at most 750; a value given here is used as is" in out
+
+
+def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
+    big = {"video_type": "talk", "glossary": [], "items": [item(5, 195, n) for n in range(5)]}  # 1,000 words
+    data = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
+            "track": {"key": "en", "auto": False, "lang": "en"},
+            "pieces": [[float(n), " ".join(["w"] * 1000)] for n in range(30)]}  # 30,000 words
+    monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
+    monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
+    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: big)
+    assert ytsum.main(["wjZofJX0v4M", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["word_count"] <= 750  # default stays capped
+    assert ytsum.main(["wjZofJX0v4M", "--format", "json", "--max-words", "1200"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["word_count"] == 1000  # nothing trimmed
+    assert "capped" not in captured.err

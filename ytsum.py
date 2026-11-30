@@ -25,7 +25,11 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-HARD_MAX_WORDS = 500
+# Default word limit: a share of the transcript's length, within [MIN_WORDS, MAX_DEFAULT_WORDS].
+# An explicit --max-words replaces it and is not capped.
+MAX_DEFAULT_WORDS = 750
+WORDS_FRACTION = 0.10
+MIN_WORDS = 120
 DEFAULT_MODEL = "sonnet"
 
 EXIT_USAGE = 1
@@ -467,6 +471,11 @@ def call_claude(prompt: str, system: str, model: str, max_items: int, attempts: 
 # --------------------------------------------------------------------------
 
 
+def default_word_limit(transcript_words: int) -> int:
+    """10% of the transcript, but at least MIN_WORDS and at most MAX_DEFAULT_WORDS."""
+    return max(MIN_WORDS, min(MAX_DEFAULT_WORDS, round(transcript_words * WORDS_FRACTION)))
+
+
 def count_words(items: list[dict], glossary: list[dict] = ()) -> int:
     return (sum(len(i["title"].split()) + len(i["summary"].split()) for i in items)
             + sum(len(g["term"].split()) + len(g["definition"].split()) for g in glossary))
@@ -682,8 +691,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("url", help="YouTube URL or 11-character video id")
     p.add_argument("-n", "--max-items", type=int, default=8, help="maximum number of points (default 8)")
-    p.add_argument("--max-words", type=int, default=HARD_MAX_WORDS,
-                   help=f"total word limit for titles+summaries (default and maximum {HARD_MAX_WORDS})")
+    p.add_argument("--max-words", type=int, default=None,
+                   help=f"total word limit for the summary including the glossary (default: "
+                        f"{WORDS_FRACTION:.0%}% of the transcript's words, at least {MIN_WORDS}; "  # %% for argparse
+                        f"at most {MAX_DEFAULT_WORDS}; a value given here is used as is)")
     p.add_argument("--focus", help="what to focus on instead of the automatic guess, e.g. 'practical tips'")
     p.add_argument("--lang", default="en", help="preferred caption and output language code (default en)")
     p.add_argument("--model", default=DEFAULT_MODEL, help=f"model passed to claude (default {DEFAULT_MODEL})")
@@ -715,11 +726,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.max_items < 1:
             raise YtsumError("--max-items must be at least 1", EXIT_USAGE)
-        if args.max_words < 10:
+        if args.max_words is not None and args.max_words < 10:
             raise YtsumError("--max-words must be at least 10", EXIT_USAGE)
-        if args.max_words > HARD_MAX_WORDS:
-            print(f"ytsum: --max-words capped at {HARD_MAX_WORDS}", file=sys.stderr)
-            args.max_words = HARD_MAX_WORDS
         if args.dir and args.transcript_only:
             raise YtsumError("--dir cannot be combined with --transcript-only", EXIT_USAGE)
 
@@ -732,6 +740,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.transcript_only:
             sys.stdout.write(format_transcript(blocks) + "\n")
             return 0
+
+        if args.max_words is None:
+            transcript_words = sum(len(text.split()) for _, text in blocks)
+            args.max_words = default_word_limit(transcript_words)
+            log(f"word limit: {args.max_words} ({WORDS_FRACTION:.0%} of {transcript_words} transcript words, "
+                f"min {MIN_WORDS}, max {MAX_DEFAULT_WORDS})")
 
         out_lang = LANG_NAMES.get(args.lang, args.lang)
         # Aim below the hard limit so the model rarely overshoots.

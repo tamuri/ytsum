@@ -1,8 +1,9 @@
 # ytsum
 
 Summarise a YouTube video from its transcript: the most important points, ranked by
-importance, each with a title, a short explanation and a timestamped link. The total is
-always 500 words or fewer.
+importance, each with a title, a short explanation and a timestamped link, followed by a
+short glossary. The length scales with the video: 10% of the transcript's words (at least
+120 and at most 750); `--max-words` sets any limit you like instead.
 
 ```
 $ ytsum --dir ~/Vault/YouTube https://www.youtube.com/watch?v=wjZofJX0v4M
@@ -37,7 +38,7 @@ clipped pages in a vault.
 
 After the list comes a **Glossary** of up to five technical terms used in the summary,
 each defined in one sentence. It is left out when nothing needs explaining, and its
-words count towards the 500-word limit.
+words count towards the word limit.
 
 ## Requirements
 
@@ -61,7 +62,7 @@ ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE
 | Option | Default | Notes |
 |---|---|---|
 | `-n, --max-items` | 8 | Upper bound on the number of points |
-| `--max-words` | 500 | Titles + summaries combined; can be lowered, never raised |
+| `--max-words` | 10% of transcript | Total words, glossary included. Default is 10% of the transcript's words, at least 120 and at most 750. A value given here replaces the default and may be above 750 |
 | `--focus` | — | Replace the automatic "what matters here" guess, e.g. `--focus "commands used"` |
 | `--lang` | `en` | Preferred caption language *and* output language; foreign-language videos are translated |
 | `--model` | `sonnet` | Passed to `claude --model` |
