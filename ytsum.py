@@ -770,7 +770,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-n", "--max-items", type=int, default=8, help="maximum number of points (default 8)")
     p.add_argument("--max-words", type=int, default=None,
                    help=f"total word limit for the summary including the glossary (default: "
-                        f"{WORDS_FRACTION:.0%}% of the transcript's words, at least {MIN_WORDS}; "  # %% for argparse
+                        f"10%% of the transcript's words, at least {MIN_WORDS}; "
                         f"at most {MAX_DEFAULT_WORDS}; a value given here is used as is). Claude aims for it; "
                         f"anything over 150%% loses its lowest-ranked points")
     p.add_argument("--focus", help="what to focus on instead of the automatic guess, e.g. 'practical tips'")
