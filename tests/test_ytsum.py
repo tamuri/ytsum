@@ -217,10 +217,16 @@ def test_snap_timestamp():
 META = {"id": "wjZofJX0v4M", "title": "Transformers", "channel": "3B1B", "duration": 1634}
 
 
+def summary_of(meta=META, video_type="", items=(), glossary=(), keywords=()):
+    """A summary dict as summarise() returns it."""
+    return {"meta": meta, "video_type": video_type, "items": list(items), "glossary": list(glossary),
+            "keywords": list(keywords)}
+
+
 def test_render_md():
     items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
     meta = dict(META, upload_date="20240401")
-    out = ytsum.render_md(meta, "explainer", items, "2026-11-29")
+    out = ytsum.render_md(summary_of(meta, "explainer", items), "2026-11-29")
     assert out.startswith("---\ntitle: \"Transformers\"\n")
     fm, body = out.split("\n---\n", 1)
     assert "source: https://www.youtube.com/watch?v=wjZofJX0v4M" in fm
@@ -239,7 +245,7 @@ def test_render_md():
 def test_render_md_glossary():
     items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
     glossary = GOOD["glossary"] + [{"term": "snake_case [x]", "definition": "d"}]
-    out = ytsum.render_md(META, "", items, "2026-11-29", glossary)
+    out = ytsum.render_md(summary_of(META, "", items, glossary), "2026-11-29")
     assert out.endswith("## Glossary\n\n"
                         "- **Tokens**: Small chunks of text the model reads.\n"
                         "- **Embeddings**: Vectors that represent the meaning of tokens.\n"
@@ -249,7 +255,7 @@ def test_render_md_glossary():
 
 def test_render_md_escapes_awkward_titles():
     meta = dict(META, title='Song [Official Video]: "live" #1', upload_date=None)
-    out = ytsum.render_md(meta, "", [], "2026-11-29")
+    out = ytsum.render_md(summary_of(meta), "2026-11-29")
     assert 'title: "Song [Official Video]: \\"live\\" #1"' in out
     assert "published:" not in out and "video_type:" not in out
     assert "# [Song \\[Official Video\\]: \"live\" #1](" in out
@@ -539,7 +545,8 @@ def test_build_prompt_lists_known_keywords():
 
 
 def test_frontmatter_tags_include_keywords():
-    fm = ytsum.render_frontmatter(META, "", "2026-11-30", ["machine-learning", "true", "3d-printing", "münchen"])
+    keywords = ["machine-learning", "true", "3d-printing", "münchen"]
+    fm = ytsum.render_frontmatter(summary_of(keywords=keywords), "2026-11-30")
     assert fm.endswith('tags:\n  - youtube\n  - summary\n  - machine-learning\n  - "true"\n'
                        '  - "3d-printing"\n  - münchen\n---')
 

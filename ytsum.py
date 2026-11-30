@@ -608,8 +608,9 @@ def _yaml_tag(tag: str) -> str:
     return _yaml_str(tag)
 
 
-def render_frontmatter(meta: dict, video_type: str, created: str, keywords: list[str] = ()) -> str:
+def render_frontmatter(summary: dict, created: str) -> str:
     """Obsidian properties, using the same keys as Obsidian Web Clipper where possible."""
+    meta, video_type = summary["meta"], summary["video_type"]
     lines = [
         "---",
         f"title: {_yaml_str(meta['title'])}",
@@ -625,19 +626,20 @@ def render_frontmatter(meta: dict, video_type: str, created: str, keywords: list
     if video_type:
         lines.append(f"video_type: {_yaml_str(video_type)}")
     lines.append("tags:")
-    lines += [f"  - {_yaml_tag(t)}" for t in (*FIXED_TAGS, *keywords)]
+    lines += [f"  - {_yaml_tag(t)}" for t in (*FIXED_TAGS, *summary["keywords"])]
     lines.append("---")
     return "\n".join(lines)
 
 
-def render_md(meta: dict, video_type: str, items: list[dict], created: str,
-              glossary: list[dict] = (), keywords: list[str] = ()) -> str:
+def render_md(summary: dict, created: str) -> str:
+    """The Markdown note for a summary as returned by summarise()."""
+    meta, items, glossary = summary["meta"], summary["items"], summary["glossary"]
     header = f"# [{_md_escape(meta['title'])}]({watch_url(meta['id'])})"
     byline = " · ".join(filter(None, [
         meta.get("channel") and _md_escape(meta["channel"]),
         meta.get("duration") and fmt_time(meta["duration"]),
     ]))
-    out = [render_frontmatter(meta, video_type, created, keywords), "", header, ""]
+    out = [render_frontmatter(summary, created), "", header, ""]
     if byline:
         out += [byline, ""]
     for n, it in enumerate(items, 1):
@@ -819,8 +821,7 @@ def summarise(data: dict, blocks: list[tuple[int, str]], vocab: dict[str, int], 
 def write_output(summary: dict, directory: Path | None) -> None:
     """Print the Markdown note, or save it to directory and print its path."""
     meta = summary["meta"]
-    content = render_md(meta, summary["video_type"], summary["items"], date.today().isoformat(),
-                        summary["glossary"], summary["keywords"])
+    content = render_md(summary, date.today().isoformat())
     if directory:
         print(save_output(content, directory.expanduser(), safe_filename(meta["title"], meta["id"]), ".md"))
     else:
