@@ -15,7 +15,7 @@ anything over 1.5×N loses its lowest-ranked points.
 - [x] 3. json3 parsing and blocking (unit-tested on real fixtures)
 - [x] 4. `claude` call with JSON schema, validation, one retry
 - [x] 5. Word cap (drop lowest-ranked over 1.5×), timestamp snapping, rendering
-- [x] 6. `--focus`, `--format text|md|json`, transcript cache
+- [x] 6. `--focus`, Markdown output, transcript cache
 - [ ] 7. Broader smoke testing (podcast, tutorial, auto-captions-only, no-captions, 3h+ video); prompt tuning
 - [ ] 8. Optional: Whisper fallback for videos without captions (`--whisper`)
 - [ ] 9. Optional: chunked map-reduce for transcripts over ~150k tokens

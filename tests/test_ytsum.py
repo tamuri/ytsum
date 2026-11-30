@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -232,25 +233,6 @@ def test_snap_timestamp():
 META = {"id": "wjZofJX0v4M", "title": "Transformers", "channel": "3B1B", "duration": 1634}
 
 
-def test_render_text_plain():
-    items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
-    out = ytsum.render_text(META, items, color=False)
-    assert out.startswith("Transformers — 3B1B (27:14)")
-    assert "1. Attention shares context" in out
-    assert "▶ 6:12  https://youtu.be/wjZofJX0v4M?t=372" in out
-    assert "\033[" not in out
-    assert "Glossary" not in out
-
-
-def test_render_text_glossary():
-    items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
-    out = ytsum.render_text(META, items, color=False, glossary=GOOD["glossary"])
-    assert out.rstrip().endswith("Glossary\n\n   Tokens: Small chunks of text the model reads.\n"
-                                 "   Embeddings: Vectors that represent the meaning of tokens.")
-    colored = ytsum.render_text(META, items, color=True, glossary=GOOD["glossary"])
-    assert "\033[1mTokens\033[0m: Small chunks" in colored
-
-
 def test_render_md():
     items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
     meta = dict(META, upload_date="20240401")
@@ -267,6 +249,7 @@ def test_render_md():
     assert "1. **Attention shares context** — [▶ 6:12](https://youtu.be/wjZofJX0v4M?t=372)\n" \
            "   Tokens exchange meaning." in body
     assert "Glossary" not in body
+    assert body.endswith("   Tokens exchange meaning.\n\nWord count: 6\n")
 
 
 def test_render_md_glossary():
@@ -276,7 +259,8 @@ def test_render_md_glossary():
     assert out.endswith("## Glossary\n\n"
                         "- **Tokens**: Small chunks of text the model reads.\n"
                         "- **Embeddings**: Vectors that represent the meaning of tokens.\n"
-                        "- **snake\\_case \\[x\\]**: d\n")
+                        "- **snake\\_case \\[x\\]**: d\n"
+                        "\nWord count: 25\n")  # 6 in the item + 8 + 8 + 3 in the glossary
 
 
 def test_render_md_escapes_awkward_titles():
@@ -285,13 +269,6 @@ def test_render_md_escapes_awkward_titles():
     assert 'title: "Song [Official Video]: \\"live\\" #1"' in out
     assert "published:" not in out and "video_type:" not in out
     assert "# [Song \\[Official Video\\]: \"live\" #1](" in out
-
-
-def test_render_json():
-    items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
-    j = json.loads(ytsum.render_json(META, "explainer", items, GOOD["glossary"]))
-    assert j["word_count"] == 6 + 8 + 8 and j["items"][0]["start_seconds"] == 372
-    assert j["glossary"] == GOOD["glossary"]
 
 
 # --- saving to a directory ---------------------------------------------------
@@ -332,14 +309,10 @@ def test_cli_dir_saves_file(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
     monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: GOOD)
-    for fmt, ext in [("md", ".md"), ("text", ".txt"), ("json", ".json")]:
-        assert ytsum.main(["wjZofJX0v4M", "--dir", str(tmp_path), "--format", fmt]) == 0
-        saved = tmp_path / f"A B C{ext}"
-        assert capsys.readouterr().out.strip() == str(saved)
-        assert saved.exists()
-    assert (tmp_path / "A B C.md").read_text().startswith("---\n")
-    assert "\033[" not in (tmp_path / "A B C.txt").read_text()
-    json.loads((tmp_path / "A B C.json").read_text())
+    assert ytsum.main(["wjZofJX0v4M", "--dir", str(tmp_path)]) == 0
+    saved = tmp_path / "A B C.md"
+    assert capsys.readouterr().out.strip() == str(saved)
+    assert saved.read_text().startswith("---\n")
 
 
 def test_cli_dir_with_transcript_only_is_usage_error():
@@ -358,6 +331,12 @@ def test_cli_missing_dependency(monkeypatch):
     assert ytsum.main(["wjZofJX0v4M"]) == ytsum.EXIT_MISSING_DEP
 
 
+def done_stats(err: str) -> tuple[int, int]:
+    """(points, words) from the 'Done: ...' progress line."""
+    m = re.search(r"Done: (\d+) points?, (\d+) words?", err)
+    return int(m[1]), int(m[2])
+
+
 def test_cli_default_word_limit_scales_with_transcript(monkeypatch, capsys):
     long_items = {"video_type": "talk", "glossary": [{"term": "x", "definition": " ".join(["d"] * 20)}],
                   "items": [item(5, 60, n) for n in range(6)]}  # 390 words + glossary
@@ -368,13 +347,12 @@ def test_cli_default_word_limit_scales_with_transcript(monkeypatch, capsys):
     monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
     monkeypatch.setattr(ytsum, "call_claude", lambda prompt, *a, **k: calls.append(prompt) or long_items)
-    assert ytsum.main(["wjZofJX0v4M", "--format", "json"]) == 0
-    j = json.loads(capsys.readouterr().out)
-    assert j["word_count"] <= 375  # 150% of the 250-word limit
+    assert ytsum.main(["wjZofJX0v4M"]) == 0
+    assert done_stats(capsys.readouterr().err)[1] <= 375  # 150% of the 250-word limit
     assert "Word budget (titles + summaries + glossary combined): 250 words" in calls[0]
     # An explicit --max-words wins over the computed default.
-    assert ytsum.main(["wjZofJX0v4M", "--format", "json", "--max-words", "100"]) == 0
-    assert json.loads(capsys.readouterr().out)["word_count"] <= 150  # 150% of 100
+    assert ytsum.main(["wjZofJX0v4M", "--max-words", "100"]) == 0
+    assert done_stats(capsys.readouterr().err)[1] <= 150  # 150% of 100
 
 
 def test_cli_help_renders(capsys):
@@ -393,11 +371,11 @@ def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
     monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
     monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: big)
-    assert ytsum.main(["wjZofJX0v4M", "--format", "json"]) == 0
-    assert json.loads(capsys.readouterr().out)["word_count"] <= 1125  # default 750 is capped (150% = 1,125)
-    assert ytsum.main(["wjZofJX0v4M", "--format", "json", "--max-words", "1200"]) == 0
+    assert ytsum.main(["wjZofJX0v4M"]) == 0
+    assert done_stats(capsys.readouterr().err)[1] <= 1125  # default 750 is capped (150% = 1,125)
+    assert ytsum.main(["wjZofJX0v4M", "--max-words", "1200"]) == 0
     captured = capsys.readouterr()
-    assert json.loads(captured.out)["word_count"] == 1500  # within 150% of 1,200: nothing trimmed
+    assert done_stats(captured.err)[1] == 1500  # within 150% of 1,200: nothing trimmed
     assert "capped" not in captured.err
 
 
@@ -485,11 +463,9 @@ def test_trim_only_above_150_percent(monkeypatch, capsys, summary_words, expecte
     _stub_run(monkeypatch, DATA, fresh=False)
     calls = []
     monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: calls.append(a) or long)
-    assert ytsum.main(["wjZofJX0v4M", "--format", "json"]) == 0
-    j = json.loads(capsys.readouterr().out)
+    assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert len(calls) == 1
-    assert len(j["items"]) == expected_items
-    assert j["word_count"] == expected_items * (5 + summary_words)
+    assert done_stats(capsys.readouterr().err) == (expected_items, expected_items * (5 + summary_words))
 
 
 # --- keywords ----------------------------------------------------------------
@@ -563,11 +539,6 @@ def test_frontmatter_tags_include_keywords():
     assert fm.endswith('tags:\n  - youtube\n  - summary\n  - machine-learning\n  - "true"\n'
                        '  - "3d-printing"\n  - münchen\n---')
 
-
-def test_text_and_json_show_keywords():
-    items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
-    assert "\nKeywords: ai, physics\n" in ytsum.render_text(META, items, False, (), ["ai", "physics"])
-    assert json.loads(ytsum.render_json(META, "", items, (), ["ai"]))["keywords"] == ["ai"]
 
 
 def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):

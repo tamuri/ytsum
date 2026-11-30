@@ -38,7 +38,8 @@ tags:
 
 The output is Markdown with [Obsidian properties](https://help.obsidian.md/properties)
 (YAML front matter). The keys match Obsidian Web Clipper's, so the notes sit alongside
-clipped pages in a vault.
+clipped pages in a vault. The note ends with a `Word count: N` line giving the words in
+the points and glossary.
 
 The `tags` include 3–6 **topic keywords**. ytsum keeps every keyword it has used, with
 a count, in `~/.local/share/ytsum/keywords.json` (or `--keywords-file`). The most-used
@@ -68,7 +69,7 @@ ln -s "$PWD/ytsum.py" ~/.local/bin/ytsum
 
 ```
 ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE]
-          [--model MODEL] [--format text|md|json] [--transcript-only] [--no-cache]
+          [--model MODEL] [--transcript-only] [--no-cache]
           [--keywords-file FILE] [-q] [-v]
 ```
 
@@ -79,8 +80,7 @@ ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE
 | `--focus` | — | Replace the automatic "what matters here" guess, e.g. `--focus "commands used"` |
 | `--lang` | `en` | Preferred caption language *and* output language; foreign-language videos are translated |
 | `--model` | `sonnet` | Passed to `claude --model` |
-| `--dir` | — | Save to `DIR/<video title>.md` (`.txt`/`.json` by `--format`) instead of printing; prints the path. Characters that are invalid in filenames or break Obsidian links (`/\:*?"<>\|#^[]`) are removed, spaces are kept, and an existing file is never overwritten (`Title (2).md` instead) |
-| `--format` | `md` | `md` (Markdown + front matter), `text` (terminal layout), `json` (scripting) |
+| `--dir` | — | Save to `DIR/<video title>.md` instead of printing; prints the path. Characters that are invalid in filenames or break Obsidian links (`/\:*?"<>\|#^[]`) are removed, spaces are kept, and an existing file is never overwritten (`Title (2).md` instead) |
 | `--transcript-only` | | Print the cleaned, timestamped transcript (no `claude` call) |
 | `--no-cache` | | Transcripts are cached in `${XDG_CACHE_HOME:-~/.cache}/ytsum/` |
 | `--keywords-file` | `~/.local/share/ytsum/keywords.json` | Keywords used so far (with counts), offered for reuse and updated after each successful run |

@@ -20,7 +20,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import textwrap
 import time
 from datetime import date
 from pathlib import Path
@@ -651,38 +650,6 @@ def snap_timestamp(t: int, block_starts: list[int], duration: float | None) -> i
 # --------------------------------------------------------------------------
 
 
-def render_text(meta: dict, items: list[dict], color: bool, glossary: list[dict] = (),
-                keywords: list[str] = ()) -> str:
-    bold = (lambda s: f"\033[1m{s}\033[0m") if color else (lambda s: s)
-    dim = (lambda s: f"\033[2m{s}\033[0m") if color else (lambda s: s)
-    width = min(shutil.get_terminal_size((88, 24)).columns, 88)
-    header = meta["title"]
-    if meta.get("channel"):
-        header += f" — {meta['channel']}"
-    if meta.get("duration"):
-        header += f" ({fmt_time(meta['duration'])})"
-    out = [bold(header)]
-    if keywords:
-        out.append(dim("Keywords: " + ", ".join(keywords)))
-    out.append("")
-    for n, it in enumerate(items, 1):
-        prefix = f"{n}. "
-        indent = " " * len(prefix)
-        out.append(prefix + bold(it["title"]))
-        out += textwrap.wrap(it["summary"], width=width, initial_indent=indent, subsequent_indent=indent)
-        out.append(indent + dim(f"▶ {fmt_time(it['start_seconds'])}  {it['url']}"))
-        out.append("")
-    if glossary:
-        out += [bold("Glossary"), ""]
-        for g in glossary:
-            # Wrap plain text, then embolden the term (escape codes would upset the wrapping).
-            lines = textwrap.wrap(f"{g['term']}: {g['definition']}", width=width,
-                                  initial_indent="   ", subsequent_indent="     ")
-            lines[0] = lines[0].replace(g["term"], bold(g["term"]), 1)
-            out += lines
-    return "\n".join(out).rstrip() + "\n"
-
-
 def _yaml_str(s: str) -> str:
     # A JSON string is a valid YAML double-quoted scalar, which handles colons, quotes, '#', etc.
     return json.dumps(s, ensure_ascii=False)
@@ -751,26 +718,14 @@ def render_md(meta: dict, video_type: str, items: list[dict], created: str,
     if glossary:
         out += ["## Glossary", ""]
         out += [f"- **{_md_escape(g['term'])}**: {g['definition']}" for g in glossary]
-    return "\n".join(out).rstrip() + "\n"
-
-
-def render_json(meta: dict, video_type: str, items: list[dict], glossary: list[dict] = (),
-                keywords: list[str] = ()) -> str:
-    return json.dumps({
-        "video": {k: meta.get(k) for k in ("id", "title", "channel", "duration")} | {"url": watch_url(meta["id"])},
-        "video_type": video_type,
-        "keywords": list(keywords),
-        "word_count": count_words(items, glossary),
-        "items": items,
-        "glossary": list(glossary),
-    }, indent=2, ensure_ascii=False) + "\n"
+        out.append("")
+    out.append(f"Word count: {count_words(items, glossary)}")
+    return "\n".join(out) + "\n"
 
 
 # --------------------------------------------------------------------------
 # Saving to a directory
 # --------------------------------------------------------------------------
-
-FORMAT_EXT = {"md": ".md", "text": ".txt", "json": ".json"}
 
 # Invalid on Windows/exFAT/SMB (and ':' on macOS Finder), plus '#^[]' which break Obsidian links.
 _BAD_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*#^\[\]\x00-\x1f\x7f]')
@@ -834,10 +789,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--focus", help="what to focus on instead of the automatic guess, e.g. 'practical tips'")
     p.add_argument("--lang", default="en", help="preferred caption and output language code (default en)")
     p.add_argument("--model", default=DEFAULT_MODEL, help=f"model passed to claude (default {DEFAULT_MODEL})")
-    p.add_argument("--format", choices=["md", "text", "json"], default="md",
-                   help="output format: md (Markdown with Obsidian front matter, default), text, json")
     p.add_argument("--dir", type=Path, metavar="DIR",
-                   help="save to DIR/<video title>.md|.txt|.json (by --format) instead of printing; "
+                   help="save to DIR/<video title>.md instead of printing; "
                         "prints the saved path")
     p.add_argument("--transcript-only", action="store_true", help="print the cleaned transcript and exit")
     p.add_argument("--no-cache", action="store_true", help="ignore and overwrite any cached transcript")
@@ -923,17 +876,11 @@ def main(argv: list[str] | None = None) -> int:
             it["url"] = watch_url(video_id, it["start_seconds"])
 
         meta = data["meta"]
-        if args.format == "json":
-            content = render_json(meta, result["video_type"], items, glossary, keywords)
-        elif args.format == "md":
-            content = render_md(meta, result["video_type"], items, date.today().isoformat(), glossary, keywords)
-        else:
-            color = not args.dir and sys.stdout.isatty() and not os.environ.get("NO_COLOR")
-            content = render_text(meta, items, color, glossary, keywords)
+        content = render_md(meta, result["video_type"], items, date.today().isoformat(), glossary, keywords)
 
         if args.dir:
             path = save_output(content, args.dir.expanduser(), safe_filename(meta["title"], video_id),
-                               FORMAT_EXT[args.format])
+                               ".md")
             print(path)
         else:
             sys.stdout.write(content)
