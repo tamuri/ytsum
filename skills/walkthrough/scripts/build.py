@@ -12,7 +12,7 @@ section shows, with <pre data-src="path/to/file.py:10-42"></pre>. This script su
 everything that can be derived from the sources: the code itself, line numbers, section
 numbers, links from each use of a name to the section that defines it, "used in" lists,
 the contents, the index and the map of each file. It then checks the page against the sources.
-prompt.md, beside this file, describes the prose format.
+SKILL.md, in the directory above this one, describes the prose format.
 
 Names are resolved statically, and a link is made only where that is possible: module-level
 names, names imported from another cited file, attributes of a module or of a class, and
@@ -601,11 +601,11 @@ def build(args: argparse.Namespace) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build a single-page code walk-through.")
-    parser.add_argument("prose", help="the prose file (see prompt.md)")
+    parser.add_argument("prose", help="the prose file (see SKILL.md)")
     parser.add_argument("output", help="the HTML page to write")
     parser.add_argument("--root", default=".", help="directory that data-src paths are relative to (default: .)")
-    parser.add_argument("--template", default=Path(__file__).with_name("template.html"),
-                        help="page template (default: template.html beside this script)")
+    parser.add_argument("--template", default=Path(__file__).parent.parent / "assets" / "template.html",
+                        help="page template (default: assets/template.html in this skill)")
     parser.add_argument("--commit", help="revision to print for @@COMMIT@@ (default: the last commit "
                                          "that changed the cited files)")
     try:

@@ -1,16 +1,11 @@
----
-name: walkthrough
-description: Use when the user asks for a walk-through, guided tour or literate-programming style explanation of Python code as a single HTML page. Covers choosing the scope, planning the order of exposition, writing the prose file, and building and checking the page with the bundled build.py and template.html.
----
-
 # Writing a code walk-through
 
 Your task is to produce a walk-through of a codebase, or of a part of one: a single HTML page that a programmer can read from top to bottom and come away understanding the code well enough to change it. The page presents the code in the order that explains it best, cut into numbered sections, each a short piece of prose followed by the code it describes. The model is Donald Knuth's literate programming.
 
-Two files sit beside this one and do the mechanical half of the work:
+Two files in the directory above this one do the mechanical half of the work:
 
-- `build.py` reads a *prose file* that you write, pulls the cited lines out of the source files, and produces the page. It supplies the code, line numbers, section numbers, syntax colouring, a link from each use of a name to the section that defines it, a "used in" list under each definition, the contents sidebar, an index of names and a map of each file. It then checks the page against the sources.
-- `template.html` is the page design: layout, typography, the sidebar and its script. Leave it alone unless the user asks for a change of design.
+- `scripts/build.py` reads a *prose file* that you write, pulls the cited lines out of the source files, and produces the page. It supplies the code, line numbers, section numbers, syntax colouring, a link from each use of a name to the section that defines it, a "used in" list under each definition, the contents sidebar, an index of names and a map of each file. It then checks the page against the sources.
+- `assets/template.html` is the page design: layout, typography, the sidebar and its script. Leave it alone unless the user asks for a change of design.
 
 Your half is the part no script can do: deciding the order, and writing prose that is true and worth reading. Because the code on the page is copied by the script, you never type code into the prose file, and the page cannot misquote the source.
 
@@ -161,10 +156,10 @@ Things the script will reject, so avoid them: an id used twice; a link to an id 
 
 ## 6. Build, and read the report
 
-From the project root, where `TOOLS` is the directory containing this file:
+From the project root, where `SKILL_DIR` is the directory above the one containing this file:
 
 ```sh
-uv run TOOLS/build.py docs/NAME.prose.html docs/NAME.html
+uv run SKILL_DIR/scripts/build.py docs/NAME.prose.html docs/NAME.html
 ```
 
 Add `--root DIR` if the `data-src` paths are relative to somewhere other than the current directory, and `--commit REV` if the sources are not in a git repository.
