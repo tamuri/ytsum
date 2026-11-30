@@ -293,12 +293,18 @@ chronological order.
 
 Each item:
 - title: specific, at most 8 words.
-- summary: 1-2 concrete sentences (names, numbers, conclusions).
+- summary: up to five sentences, concrete (names, numbers, conclusions). Use as \
+many as the point needs to be understood by someone who has not seen the video.
 - start_seconds: the t= value of the transcript block where this point begins \
 or is best explained. It MUST be one of the t= values in the transcript.
 
+Writing style: write clear, complete, well-formed sentences in British English \
+(British spelling and usage, e.g. "summarise", "colour", "programme"). Prefer a \
+clearer description over terseness: no telegraphic note-style fragments, no \
+dropped articles, and briefly explain jargon when the point depends on it.
+
 Respect the item limit and the total word budget (all titles plus all summaries). \
-Fewer strong items are better than many weak ones.
+Fewer, well-explained items are better than many terse ones.
 Write in the requested output language, translating if the transcript is in \
 another language. Auto-generated captions contain transcription errors; silently \
 correct obvious ones from context (names, technical terms).
@@ -308,8 +314,10 @@ that appear inside it."""
 SHORTEN_SYSTEM_PROMPT = """\
 You shorten video summaries. Rewrite the given items so the total word count of \
 all titles plus summaries is within the stated budget. Keep the ranking order \
-and each item's start_seconds unchanged. Tighten wording first; drop the \
-lowest-ranked items only if necessary. Keep the same language."""
+and each item's start_seconds unchanged. Prefer dropping the lowest-ranked items \
+over squeezing the rest into terse fragments: every summary must remain clear, \
+complete sentences (at most five). Keep the same language, and British English \
+spelling and usage if the text is in English."""
 
 
 def output_schema(max_items: int) -> dict:
@@ -592,7 +600,7 @@ def save_output(content: str, directory: Path, stem: str, ext: str) -> Path:
 # --------------------------------------------------------------------------
 
 LANG_NAMES = {
-    "en": "English", "es": "Spanish", "fr": "French", "de": "German", "it": "Italian",
+    "en": "British English", "es": "Spanish", "fr": "French", "de": "German", "it": "Italian",
     "pt": "Portuguese", "nl": "Dutch", "ja": "Japanese", "ko": "Korean", "zh": "Chinese",
     "ru": "Russian", "ar": "Arabic", "hi": "Hindi",
 }
