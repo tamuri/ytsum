@@ -10,8 +10,6 @@ and prints them as a numbered list (most important first), each with a title,
 a short explanation and a timestamped link back into the video.
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import logging
