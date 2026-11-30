@@ -134,36 +134,21 @@ GOOD = {"video_type": "explainer", "items": [
 
 
 def test_parse_claude_structured():
-    out = ytsum.parse_claude_output(envelope(GOOD), max_items=8)
+    out = ytsum.parse_claude_output(envelope(GOOD))
     assert out["video_type"] == "explainer"
     assert [i["start_seconds"] for i in out["items"]] == [372, 100]
     assert [g["term"] for g in out["glossary"]] == ["Tokens", "Embeddings"]
 
 
-def test_parse_claude_glossary_is_optional_and_lenient():
-    out = ytsum.parse_claude_output(envelope({"items": GOOD["items"]}), max_items=8)
-    assert out["glossary"] == []
-    glossary = [{"term": "ok", "definition": "fine"}, {"term": "", "definition": "x"}, "junk",
-                {"term": "no definition"}] + [{"term": f"t{n}", "definition": "d"} for n in range(9)]
-    out = ytsum.parse_claude_output(envelope({"items": GOOD["items"], "glossary": glossary}), max_items=8)
-    assert [g["term"] for g in out["glossary"]] == ["ok", "t0", "t1", "t2", "t3"]
-
-
-def test_parse_claude_falls_back_to_result_text():
-    out = ytsum.parse_claude_output(envelope(None, json.dumps(GOOD)), max_items=1)
-    assert len(out["items"]) == 1
-
-
 @pytest.mark.parametrize("bad", [
     "not json",
     envelope(GOOD, is_error=True),
-    envelope({"items": []}),
-    envelope({"items": [{"title": "x", "summary": "", "start_seconds": 1}]}),
-    envelope({"items": [{"title": "x", "summary": "y", "start_seconds": "12"}]}),
+    envelope(None),
+    envelope(dict(GOOD, items=[])),
 ])
 def test_parse_claude_rejects(bad):
     with pytest.raises(ValueError):
-        ytsum.parse_claude_output(bad, max_items=8)
+        ytsum.parse_claude_output(bad)
 
 
 # --- word limit and timestamps -----------------------------------------------
@@ -493,16 +478,14 @@ def test_normalise_keyword(raw, expected):
     assert ytsum.normalise_keyword(raw) == expected
 
 
-def test_clean_keywords_dedupes_and_caps():
-    raw = ["AI", "ai", "Machine learning", "machine-learning", 7, "", "youtube", "a", "b", "c", "d", "e"]
-    assert ytsum._clean_keywords(raw) == ["ai", "machine-learning", "a", "b", "c", "d"]
-    assert ytsum._clean_keywords(None) == []
+def test_clean_keywords_dedupes():
+    raw = ["AI", "ai", "Machine learning", "machine-learning", "", "youtube", "a"]
+    assert ytsum._clean_keywords(raw) == ["ai", "machine-learning", "a"]
 
 
 def test_parse_claude_includes_keywords():
-    out = ytsum.parse_claude_output(envelope(dict(GOOD, keywords=["Transformers", "deep learning"])), 8)
+    out = ytsum.parse_claude_output(envelope(dict(GOOD, keywords=["Transformers", "deep learning"])))
     assert out["keywords"] == ["transformers", "deep-learning"]
-    assert ytsum.parse_claude_output(envelope(GOOD), 8)["keywords"] == []
 
 
 def test_keyword_store_roundtrip(tmp_path):

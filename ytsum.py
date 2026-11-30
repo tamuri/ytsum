@@ -500,8 +500,8 @@ def build_prompt(data: dict, blocks: list[tuple[int, str]], *, max_items: int,
     return "\n".join(lines)
 
 
-def parse_claude_output(stdout: str, max_items: int) -> dict:
-    """Parse `claude -p --output-format json` output and validate the structured result."""
+def parse_claude_output(stdout: str) -> dict:
+    """Parse `claude -p --output-format json` output into the structured result, keywords cleaned."""
     try:
         envelope = json.loads(stdout)
     except json.JSONDecodeError as e:
@@ -509,45 +509,20 @@ def parse_claude_output(stdout: str, max_items: int) -> dict:
     if envelope.get("is_error"):
         raise ValueError(f"claude reported an error: {envelope.get('result') or envelope.get('subtype')}")
     out = envelope.get("structured_output")
-    if out is None:
-        try:
-            out = json.loads(envelope.get("result") or "")
-        except json.JSONDecodeError:
-            raise ValueError("claude response had no structured output") from None
-
-    if not isinstance(out, dict) or not isinstance(out.get("items"), list) or not out["items"]:
-        raise ValueError("structured output is missing a non-empty 'items' list")
-    items = []
-    for it in out["items"][:max_items]:
-        if not isinstance(it, dict):
-            raise ValueError("item is not an object")
-        title, summary, start = it.get("title"), it.get("summary"), it.get("start_seconds")
-        if not (isinstance(title, str) and title.strip() and isinstance(summary, str) and summary.strip()):
-            raise ValueError("item is missing title or summary")
-        if isinstance(start, float) and start.is_integer():
-            start = int(start)
-        if not isinstance(start, int) or isinstance(start, bool):
-            raise ValueError("item has a non-integer start_seconds")
-        items.append({"title": title.strip(), "summary": summary.strip(), "start_seconds": start})
-
-    # The glossary is a nice-to-have: skip malformed entries rather than failing the run.
-    glossary = []
-    raw = out.get("glossary")
-    for g in (raw if isinstance(raw, list) else []):
-        if isinstance(g, dict) and isinstance(g.get("term"), str) and isinstance(g.get("definition"), str) \
-                and g["term"].strip() and g["definition"].strip():
-            glossary.append({"term": g["term"].strip(), "definition": g["definition"].strip()})
-    return {"video_type": str(out.get("video_type") or ""), "items": items,
-            "glossary": glossary[:MAX_GLOSSARY], "keywords": _clean_keywords(out.get("keywords"))}
+    # --json-schema guarantees the shape of structured_output, so only check that it is there.
+    if not out or not out.get("items"):
+        raise ValueError("claude response had no structured output with items")
+    return {"video_type": out["video_type"], "items": out["items"], "glossary": out["glossary"],
+            "keywords": _clean_keywords(out["keywords"])}
 
 
-def _clean_keywords(raw) -> list[str]:
-    """Normalise and de-duplicate keywords; malformed entries are skipped, not fatal."""
+def _clean_keywords(raw: list[str]) -> list[str]:
+    """Normalise and de-duplicate keywords, dropping any that normalise to nothing."""
     seen: list[str] = []
-    for k in (raw if isinstance(raw, list) else []):
-        if isinstance(k, str) and (kw := normalise_keyword(k)) and kw not in seen:
+    for k in raw:
+        if (kw := normalise_keyword(k)) and kw not in seen:
             seen.append(kw)
-    return seen[:MAX_KEYWORDS]
+    return seen
 
 
 def call_claude(prompt: str, system: str, model: str, max_items: int) -> dict:
@@ -570,7 +545,7 @@ def call_claude(prompt: str, system: str, model: str, max_items: int) -> dict:
             last_err = _last_line(proc.stderr) or _last_line(proc.stdout) or f"exit code {proc.returncode}"
         else:
             try:
-                return parse_claude_output(proc.stdout, max_items)
+                return parse_claude_output(proc.stdout)
             except ValueError as e:
                 last_err = str(e)
         say(f"claude attempt {attempt} failed: {last_err}", debug=True)
