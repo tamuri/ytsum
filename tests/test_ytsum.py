@@ -39,9 +39,8 @@ def test_parse_video_id(url):
 
 @pytest.mark.parametrize("bad", ["", "hello", "https://vimeo.com/12345", "https://www.youtube.com/@channel"])
 def test_parse_video_id_rejects(bad):
-    with pytest.raises(ytsum.YtsumError) as e:
+    with pytest.raises(ytsum.YtsumError):
         ytsum.parse_video_id(bad)
-    assert e.value.code == ytsum.EXIT_USAGE
 
 
 def test_watch_url_and_fmt_time():
@@ -306,19 +305,19 @@ def test_cli_dir_saves_file(tmp_path, monkeypatch, capsys):
 
 
 def test_cli_dir_with_transcript_only_is_usage_error():
-    assert ytsum.main(["wjZofJX0v4M", "--dir", "x", "--transcript-only"]) == ytsum.EXIT_USAGE
+    assert ytsum.main(["wjZofJX0v4M", "--dir", "x", "--transcript-only"]) == 1
 
 
 # --- CLI ---------------------------------------------------------------------
 
 def test_cli_bad_url_exit_code(capsys):
-    assert ytsum.main(["https://example.com"]) == ytsum.EXIT_USAGE
+    assert ytsum.main(["https://example.com"]) == 1
     assert "not a recognisable" in capsys.readouterr().err
 
 
 def test_cli_missing_dependency(monkeypatch):
     monkeypatch.setattr(ytsum.shutil, "which", lambda _: None)
-    assert ytsum.main(["wjZofJX0v4M"]) == ytsum.EXIT_MISSING_DEP
+    assert ytsum.main(["wjZofJX0v4M"]) == 1
 
 
 def done_stats(err: str) -> tuple[int, int]:
@@ -595,5 +594,5 @@ def test_cli_failed_run_does_not_record_keywords(monkeypatch, tmp_path):
     monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: dict(GOOD, keywords=["ai"]))
     bad_dir = tmp_path / "file"
     bad_dir.write_text("not a directory")
-    assert ytsum.main(["wjZofJX0v4M", "-q", "--dir", str(bad_dir)]) == ytsum.EXIT_USAGE
+    assert ytsum.main(["wjZofJX0v4M", "-q", "--dir", str(bad_dir)]) == 1
     assert not (tmp_path / "data" / "ytsum" / "keywords.json").exists()

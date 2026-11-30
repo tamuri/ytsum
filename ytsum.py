@@ -33,16 +33,9 @@ MIN_WORDS = 120
 OVERRUN_ALLOWANCE = 1.5
 DEFAULT_MODEL = "sonnet"
 
-EXIT_USAGE = 1
-EXIT_MISSING_DEP = 2
-EXIT_NO_TRANSCRIPT = 3
-EXIT_BAD_MODEL_OUTPUT = 4
-EXIT_DOWNLOAD_FAILED = 5
 
 class YtsumError(Exception):
-    def __init__(self, message: str, code: int):
-        super().__init__(message)
-        self.code = code
+    """A failure to report to the user; main() prints the message and exits with 1."""
 
 
 logger = logging.getLogger("ytsum")
@@ -89,7 +82,7 @@ def parse_video_id(url_or_id: str) -> str:
                 candidate = parts[1]
     if candidate and _ID_RE.match(candidate):
         return candidate
-    raise YtsumError(f"not a recognisable YouTube video URL or id: {url_or_id!r}", EXIT_USAGE)
+    raise YtsumError(f"not a recognisable YouTube video URL or id: {url_or_id!r}")
 
 
 def watch_url(video_id: str, seconds: int | None = None) -> str:
@@ -222,7 +215,7 @@ def fetch_transcript(video_id: str, lang: str) -> dict:
         say("Fetching video information…")
         proc = run(["yt-dlp", "-J", "--skip-download", "--no-warnings", "--no-playlist", url])
         if proc.returncode != 0:
-            raise YtsumError(f"yt-dlp failed: {_last_line(proc.stderr)}", EXIT_DOWNLOAD_FAILED)
+            raise YtsumError(f"yt-dlp failed: {_last_line(proc.stderr)}")
         info_path = tmpdir / "info.json"
         info_path.write_text(proc.stdout)
         info = json.loads(proc.stdout)
@@ -242,7 +235,7 @@ def fetch_transcript(video_id: str, lang: str) -> dict:
 
         choice = choose_track(info, lang)
         if choice is None:
-            raise YtsumError("this video has no captions or auto-generated transcript", EXIT_NO_TRANSCRIPT)
+            raise YtsumError("this video has no captions or auto-generated transcript")
         key, is_auto = choice
         say(f'"{meta["title"]}" ({fmt_time(meta["duration"])})')
         say(f"Downloading transcript ({key}, {'auto-generated' if is_auto else 'human-written'})…")
@@ -256,13 +249,11 @@ def fetch_transcript(video_id: str, lang: str) -> dict:
         files = list(tmpdir.glob("sub*.json3"))
         if proc.returncode != 0 or not files:
             raise YtsumError(
-                f"could not download caption track {key!r}: {_last_line(proc.stderr) or 'no file produced'}",
-                EXIT_DOWNLOAD_FAILED,
-            )
+                f"could not download caption track {key!r}: {_last_line(proc.stderr) or 'no file produced'}")
         pieces = parse_json3(json.loads(files[0].read_text()))
 
     if not pieces:
-        raise YtsumError("caption track was empty", EXIT_NO_TRANSCRIPT)
+        raise YtsumError("caption track was empty")
 
     return {
         "meta": meta,
@@ -319,7 +310,7 @@ def load_keywords(path: Path) -> dict[str, int]:
             raise ValueError("expected a JSON object of keywords and their counts")
     except (OSError, ValueError) as e:
         raise YtsumError(f"cannot read keywords file {path}: {e}\n"
-                         f"Fix the file, or delete it to start a new keyword list.", EXIT_USAGE) from None
+                         f"Fix the file, or delete it to start a new keyword list.") from None
     vocab: dict[str, int] = {}
     for k, v in raw.items():
         if (kw := normalise_keyword(str(k))) and isinstance(v, int):
@@ -535,7 +526,7 @@ def call_claude(prompt: str, system: str, model: str, max_items: int) -> dict:
         say(f"claude attempt {attempt} failed: {last_err}", debug=True)
         if attempt < attempts:
             say(f"claude returned an unusable answer; retrying ({attempt + 1}/{attempts})")
-    raise YtsumError(f"summarisation failed: {last_err}", EXIT_BAD_MODEL_OUTPUT)
+    raise YtsumError(f"summarisation failed: {last_err}")
 
 
 # --------------------------------------------------------------------------
@@ -687,7 +678,7 @@ def save_output(content: str, directory: Path, stem: str, ext: str) -> Path:
     try:
         directory.mkdir(parents=True, exist_ok=True)
     except OSError as e:
-        raise YtsumError(f"cannot create directory {directory}: {e.strerror}", EXIT_USAGE) from None
+        raise YtsumError(f"cannot create directory {directory}: {e.strerror}") from None
     n = 1
     while True:
         path = directory / (f"{stem}{ext}" if n == 1 else f"{stem} ({n}){ext}")
@@ -698,7 +689,7 @@ def save_output(content: str, directory: Path, stem: str, ext: str) -> Path:
         except FileExistsError:
             n += 1
         except OSError as e:
-            raise YtsumError(f"cannot write {path}: {e.strerror}", EXIT_USAGE) from None
+            raise YtsumError(f"cannot write {path}: {e.strerror}") from None
 
 
 # --------------------------------------------------------------------------
@@ -717,7 +708,6 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="ytsum",
         description="Summarise a YouTube video's key points, ranked by importance, with timestamped links.",
-        epilog="Exit codes: 1 usage, 2 missing dependency, 3 no transcript, 4 bad model output, 5 download failed.",
     )
     p.add_argument("url", help="YouTube URL or 11-character video id")
     p.add_argument("-n", "--max-items", type=int, default=8, help="maximum number of points (default 8)")
@@ -750,16 +740,16 @@ def require(*tools: str) -> None:
                  "claude": "see https://claude.com/claude-code"}
         msg = "missing required tool(s): " + ", ".join(missing)
         msg += "".join(f"\n  {t}: {hints.get(t, '')}" for t in missing)
-        raise YtsumError(msg, EXIT_MISSING_DEP)
+        raise YtsumError(msg)
 
 
 def check_args(args: argparse.Namespace) -> None:
     if args.max_items < 1:
-        raise YtsumError("--max-items must be at least 1", EXIT_USAGE)
+        raise YtsumError("--max-items must be at least 1")
     if args.max_words is not None and args.max_words < 10:
-        raise YtsumError("--max-words must be at least 10", EXIT_USAGE)
+        raise YtsumError("--max-words must be at least 10")
     if args.dir and args.transcript_only:
-        raise YtsumError("--dir cannot be combined with --transcript-only", EXIT_USAGE)
+        raise YtsumError("--dir cannot be combined with --transcript-only")
 
 
 def get_transcript(video_id: str, lang: str, use_cache: bool) -> tuple[dict, list[tuple[int, str]]]:
@@ -878,7 +868,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except YtsumError as e:
         print(f"ytsum: {e}", file=sys.stderr)
-        return e.code
+        return 1
     except KeyboardInterrupt:
         return 130
 

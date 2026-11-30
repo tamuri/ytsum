@@ -87,7 +87,7 @@ ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE
 | `-q, --quiet` | | Hide the progress lines (`Fetching video information…`, …) that are written to stderr; errors still show |
 | `-v, --verbose` | | Also show commands and decisions on stderr |
 
-Exit codes: 1 usage, 2 missing dependency, 3 no transcript, 4 bad model output, 5 download failed.
+Exit codes: 0 success, 1 failure (the message on stderr says why), 2 invalid command line.
 
 ## How it works
 
