@@ -467,6 +467,14 @@ def test_progress_done_line_singular(monkeypatch, capsys):
     assert "Done: 1 point, 14 words, 1 glossary term, in " in capsys.readouterr().err
 
 
+def test_run_does_not_modify_claude_answer(monkeypatch):
+    answer = json.loads(json.dumps(GOOD))
+    _stub_run(monkeypatch, DATA, fresh=False)
+    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: answer)
+    assert ytsum.main(["wjZofJX0v4M", "-q", "--max-words", "10"]) == 0  # trims and links
+    assert answer == GOOD
+
+
 @pytest.mark.parametrize("summary_words,expected_items", [
     (40, 3),   # 3 items x 45 = 135 words: over 120 but within 150% (180) -> kept as is
     (55, 3),   # 3 x 60 = 180: exactly 150% -> kept as is

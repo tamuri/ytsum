@@ -529,12 +529,6 @@ def count_words(items: list[dict], glossary: list[dict] = ()) -> int:
             + sum(len(g["term"].split()) + len(g["definition"].split()) for g in glossary))
 
 
-def _term_used(term: str, items: list[dict]) -> bool:
-    text = " ".join(f"{i['title']} {i['summary']}" for i in items).lower()
-    t = term.lower()
-    return t in text or (len(t) > 3 and t.endswith("s") and t[:-1] in text)
-
-
 def enforce_word_limit(items: list[dict], max_words: int,
                        glossary: list[dict] = ()) -> tuple[list[dict], list[dict]]:
     """Drop lowest-ranked items until the total (items + glossary) is within max_words.
@@ -542,15 +536,13 @@ def enforce_word_limit(items: list[dict], max_words: int,
     Glossary terms used only by dropped items go with them. The top item is always
     kept, so the result can still be over max_words.
     """
-    items = [dict(i) for i in items]
-    glossary = [dict(g) for g in glossary]
-    dropped = False
-    while len(items) > 1 and count_words(items, glossary) > max_words:
-        items.pop()
-        dropped = True
-    if dropped:
-        glossary = [g for g in glossary if _term_used(g["term"], items)]
-    return items, glossary
+    keep = len(items)
+    while keep > 1 and count_words(items[:keep], glossary) > max_words:
+        keep -= 1
+    if keep < len(items):
+        text = " ".join(f"{i['title']} {i['summary']}" for i in items[:keep]).lower()
+        glossary = [g for g in glossary if g["term"].lower() in text]
+    return items[:keep], glossary
 
 
 def snap_timestamp(t: int, block_starts: list[int]) -> int:
@@ -780,11 +772,12 @@ def summarise(data: dict, blocks: list[tuple[int, str]], vocab: dict[str, int], 
     items, glossary = enforce_word_limit(items, allowed, glossary)
 
     starts = [t for t, _ in blocks]
+    linked = []
     for it in items:
-        it["start_seconds"] = snap_timestamp(it["start_seconds"], starts)
-        it["url"] = watch_url(meta["id"], it["start_seconds"])
+        start = snap_timestamp(it["start_seconds"], starts)
+        linked.append({**it, "start_seconds": start, "url": watch_url(meta["id"], start)})
 
-    return {"meta": meta, "video_type": result["video_type"], "items": items, "glossary": glossary,
+    return {"meta": meta, "video_type": result["video_type"], "items": linked, "glossary": glossary,
             "keywords": result["keywords"]}
 
 
