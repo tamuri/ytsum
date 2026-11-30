@@ -2,8 +2,9 @@
 
 Summarise a YouTube video from its transcript: the most important points, ranked by
 importance, each with a title, a short explanation and a timestamped link, followed by a
-short glossary. The length scales with the video: 10% of the transcript's words (at least
-120 and at most 750); `--max-words` sets any limit you like instead.
+short glossary. The summary is always in British English, whatever language the video is
+in. The length scales with the video: 10% of the transcript's words (at least 120 and at
+most 750); `--max-words` sets any limit you like instead.
 
 ```
 $ ytsum --dir ~/Vault/YouTube https://www.youtube.com/watch?v=wjZofJX0v4M
@@ -68,9 +69,8 @@ ln -s "$PWD/ytsum.py" ~/.local/bin/ytsum
 ## Usage
 
 ```
-ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE]
-          [--model MODEL] [--transcript-only] [--no-cache]
-          [--keywords-file FILE] [-q] [-v]
+ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--model MODEL]
+          [--transcript-only] [--no-cache] [--keywords-file FILE] [-q] [-v]
 ```
 
 | Option | Default | Notes |
@@ -78,7 +78,6 @@ ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE
 | `-n, --max-items` | 8 | Upper bound on the number of points |
 | `--max-words` | 10% of transcript | Total words, glossary included. Default is 10% of the transcript's words, at least 120 and at most 750. A value given here replaces the default and may be above 750 |
 | `--focus` | — | Replace the automatic "what matters here" guess, e.g. `--focus "commands used"` |
-| `--lang` | `en` | Preferred caption language *and* output language; foreign-language videos are translated |
 | `--model` | `sonnet` | Passed to `claude --model` |
 | `--dir` | — | Save to `DIR/<video title>.md` instead of printing; prints the path. Characters that are invalid in filenames or break Obsidian links (`/\:*?"<>\|#^[]`) are removed, spaces are kept, and an existing file is never overwritten (`Title (2).md` instead) |
 | `--transcript-only` | | Print the cleaned, timestamped transcript (no `claude` call) |
@@ -92,9 +91,9 @@ Exit codes: 0 success, 1 failure (the message on stderr says why), 2 invalid com
 ## How it works
 
 1. `yt-dlp -J` fetches metadata (title, duration, chapters, caption list).
-2. Picks a caption track: human subs in `--lang` → original-language auto captions →
-   human subs in the video's language → … (machine-translated captions are a last resort;
-   Claude translates better).
+2. Picks a caption track: human subs in the video's own language → original-language
+   auto captions → any other human subs → any auto captions (machine-translated captions
+   are a last resort; Claude translates better).
 3. Downloads the track as json3, merges it into ~20–35 s blocks tagged `[t=SECONDS]`.
 4. `claude -p --json-schema … --tools ""` returns ranked items with `start_seconds`.
    It runs with no tools, in an empty directory, and the transcript is treated as untrusted data.

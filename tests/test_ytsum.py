@@ -59,29 +59,33 @@ def meta(manual=(), auto=(), language=None):
             "language": language}
 
 
-def test_prefers_manual_in_lang():
-    assert ytsum.choose_track(meta(["en", "fr"], ["en-orig", "en"], "en"), "en") == ("en", False)
+def test_prefers_manual_in_video_language():
+    assert ytsum.choose_track(meta(["en", "fr"], ["en-orig", "en"], "en")) == ("en", False)
 
 
 def test_manual_regional_variant():
-    assert ytsum.choose_track(meta(["en-GB"], ["en-orig"]), "en") == ("en-GB", False)
+    assert ytsum.choose_track(meta(["en-GB"], ["en-orig"], "en")) == ("en-GB", False)
 
 
 def test_prefers_original_asr_over_translated():
-    assert ytsum.choose_track(meta([], ["en-orig", "fr", "de"], "en"), "en") == ("en-orig", True)
+    assert ytsum.choose_track(meta([], ["en-orig", "fr", "de"], "en")) == ("en-orig", True)
 
 
 def test_foreign_video_uses_original_language():
-    # German video, auto captions only: use the German original, not machine-translated English.
-    m = meta([], ["de-orig", "en", "fr"], "de")
-    assert ytsum.choose_track(m, "en") == ("de-orig", True)
-    m = meta(["de"], ["de-orig", "en"], "de")
-    assert ytsum.choose_track(m, "en") == ("de", False)
+    # German video: use the German captions, not English ones. Claude translates.
+    assert ytsum.choose_track(meta([], ["de-orig", "en", "fr"], "de")) == ("de-orig", True)
+    assert ytsum.choose_track(meta(["de"], ["de-orig", "en"], "de")) == ("de", False)
+    assert ytsum.choose_track(meta(["en"], ["de-orig", "en"], "de")) == ("de-orig", True)
+
+
+def test_falls_back_to_any_track():
+    assert ytsum.choose_track(meta(["fr", "en"], [], "de")) == ("en", False)
+    assert ytsum.choose_track(meta([], ["de"], "de")) == ("de", True)
 
 
 def test_ignores_live_chat_and_handles_none():
-    assert ytsum.choose_track(meta(["live_chat"]), "en") is None
-    assert ytsum.choose_track({"subtitles": None, "automatic_captions": None}, "en") is None
+    assert ytsum.choose_track(meta(["live_chat"])) is None
+    assert ytsum.choose_track({"subtitles": None, "automatic_captions": None}) is None
 
 
 # --- json3 parsing and blocking ----------------------------------------------
@@ -380,7 +384,7 @@ def _stub_run(monkeypatch, data, fresh: bool):
             return data
         monkeypatch.setattr(ytsum, "fetch_transcript", fake_fetch)
     else:
-        cache = ytsum.cache_file_for("wjZofJX0v4M", "en")
+        cache = ytsum.cache_file_for("wjZofJX0v4M")
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(data))
         monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: pytest.fail("should use cache"))
@@ -429,13 +433,13 @@ def test_progress_verbose_adds_debug_lines(monkeypatch, capsys):
 def test_transcript_cache(monkeypatch, capsys):
     fetches = []
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a: fetches.append(a) or DATA)
-    assert ytsum.get_transcript("wjZofJX0v4M", "en", use_cache=True)[0] == DATA   # downloads and caches
-    assert ytsum.get_transcript("wjZofJX0v4M", "en", use_cache=True)[0] == DATA   # read from the cache
+    assert ytsum.get_transcript("wjZofJX0v4M", use_cache=True)[0] == DATA   # downloads and caches
+    assert ytsum.get_transcript("wjZofJX0v4M", use_cache=True)[0] == DATA   # read from the cache
     assert len(fetches) == 1
-    ytsum.get_transcript("wjZofJX0v4M", "en", use_cache=False)                    # --no-cache downloads again
+    ytsum.get_transcript("wjZofJX0v4M", use_cache=False)                    # --no-cache downloads again
     assert len(fetches) == 2
-    ytsum.cache_file_for("wjZofJX0v4M", "en").write_text("not json")
-    ytsum.get_transcript("wjZofJX0v4M", "en", use_cache=True)                     # unreadable cache is refetched
+    ytsum.cache_file_for("wjZofJX0v4M").write_text("not json")
+    ytsum.get_transcript("wjZofJX0v4M", use_cache=True)                     # unreadable cache is refetched
     assert len(fetches) == 3
 
 
@@ -551,10 +555,10 @@ def test_vocab_for_prompt_keeps_most_used(monkeypatch):
 
 def test_build_prompt_lists_known_keywords():
     blocks = [(0, "hello")]
-    p = ytsum.build_prompt(DATA, blocks, max_items=3, word_budget=100, out_lang="British English",
-                           focus=None, known_keywords=["ai", "physics"])
+    p = ytsum.build_prompt(DATA, blocks, max_items=3, word_budget=100, focus=None,
+                           known_keywords=["ai", "physics"])
     assert "Existing keywords (reuse where they fit): ai, physics" in p
-    p = ytsum.build_prompt(DATA, blocks, max_items=3, word_budget=100, out_lang="British English", focus=None)
+    p = ytsum.build_prompt(DATA, blocks, max_items=3, word_budget=100, focus=None)
     assert "Existing keywords: none yet" in p
 
 
