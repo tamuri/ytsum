@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import re
 import shutil
@@ -40,38 +41,26 @@ EXIT_NO_TRANSCRIPT = 3
 EXIT_BAD_MODEL_OUTPUT = 4
 EXIT_DOWNLOAD_FAILED = 5
 
-VERBOSE = False
-
-
 class YtsumError(Exception):
     def __init__(self, message: str, code: int):
         super().__init__(message)
         self.code = code
 
 
-def log(msg: str) -> None:
-    if VERBOSE:
-        print(f"ytsum: {msg}", file=sys.stderr)
+logger = logging.getLogger("ytsum")
 
 
-class Progress:
-    """Writes "Step x/n - ..." lines to stderr so stdout stays clean for the summary."""
-
-    def __init__(self, total: int = 0, enabled: bool = False):
-        self.total, self.enabled, self.n = total, enabled, 0
-
-    def step(self, msg: str) -> None:
-        self.n += 1
-        if self.enabled:
-            print(f"Step {self.n}/{self.total} - {msg}", file=sys.stderr, flush=True)
-
-    def note(self, msg: str) -> None:
-        """Extra detail within the current step."""
-        if self.enabled:
-            print(f"  {msg}", file=sys.stderr, flush=True)
+def say(msg: str, debug: bool = False) -> None:
+    """Report progress on stderr (stdout carries only the output). -q hides it; debug lines need -v."""
+    logger.log(logging.DEBUG if debug else logging.INFO, msg)
 
 
-PROGRESS = Progress()  # silent until main() configures it
+def configure_output(quiet: bool, verbose: bool) -> None:
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger.handlers = [handler]
+    logger.propagate = False
+    logger.setLevel(logging.WARNING if quiet else logging.DEBUG if verbose else logging.INFO)
 
 
 # --------------------------------------------------------------------------
@@ -216,7 +205,7 @@ def cache_dir() -> Path:
 
 
 def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    log("$ " + " ".join(cmd if len(" ".join(cmd)) < 300 else cmd[:6] + ["..."]))
+    say("$ " + " ".join(cmd if len(" ".join(cmd)) < 300 else cmd[:6] + ["..."]), debug=True)
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
@@ -230,10 +219,10 @@ def load_cached_transcript(video_id: str, lang: str) -> dict | None:
         return None
     try:
         data = json.loads(cache_file.read_text())
-        log(f"using cached transcript {cache_file}")
+        say(f"using cached transcript {cache_file}", debug=True)
         return data
     except (OSError, json.JSONDecodeError):
-        log("cache unreadable, refetching")
+        say("cache unreadable, refetching", debug=True)
         return None
 
 
@@ -246,7 +235,7 @@ def fetch_transcript(video_id: str, lang: str) -> dict:
     url = f"https://www.youtube.com/watch?v={video_id}"
     with tempfile.TemporaryDirectory(prefix="ytsum-") as tmp:
         tmpdir = Path(tmp)
-        PROGRESS.step("Fetching video information")
+        say("Fetching video information…")
         proc = run(["yt-dlp", "-J", "--skip-download", "--no-warnings", "--no-playlist", url])
         if proc.returncode != 0:
             raise YtsumError(f"yt-dlp failed: {_last_line(proc.stderr)}", EXIT_DOWNLOAD_FAILED)
@@ -271,8 +260,8 @@ def fetch_transcript(video_id: str, lang: str) -> dict:
         if choice is None:
             raise YtsumError("this video has no captions or auto-generated transcript", EXIT_NO_TRANSCRIPT)
         key, is_auto = choice
-        PROGRESS.note(f'"{meta["title"]}" ({fmt_time(meta["duration"])})')
-        PROGRESS.step(f"Downloading transcript ({key}, {'auto-generated' if is_auto else 'human-written'})")
+        say(f'"{meta["title"]}" ({fmt_time(meta["duration"])})')
+        say(f"Downloading transcript ({key}, {'auto-generated' if is_auto else 'human-written'})…")
 
         sub_flag = "--write-auto-subs" if is_auto else "--write-subs"
         proc = run([
@@ -300,7 +289,7 @@ def fetch_transcript(video_id: str, lang: str) -> dict:
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         cache_file.write_text(json.dumps(result))
     except OSError as e:
-        log(f"could not write cache: {e}")
+        say(f"could not write cache: {e}", debug=True)
     return result
 
 
@@ -346,7 +335,7 @@ def load_keywords(path: Path) -> dict[str, int]:
     except FileNotFoundError:
         return {}
     except (OSError, json.JSONDecodeError) as e:
-        log(f"ignoring unreadable keywords file {path}: {e}")
+        say(f"ignoring unreadable keywords file {path}: {e}", debug=True)
         return {}
     vocab: dict[str, int] = {}
     for k, v in (raw.items() if isinstance(raw, dict) else []):
@@ -367,7 +356,7 @@ def save_keywords(path: Path, vocab: dict[str, int], used: list[str]) -> list[st
         tmp.write_text(json.dumps(dict(sorted(updated.items())), indent=1, ensure_ascii=False) + "\n")
         os.replace(tmp, path)
     except OSError as e:
-        PROGRESS.note(f"Could not update keywords file {path}: {e.strerror}")
+        say(f"Could not update keywords file {path}: {e.strerror}")
     return new
 
 
@@ -586,9 +575,9 @@ def call_claude(prompt: str, system: str, model: str, max_items: int) -> dict:
                 return parse_claude_output(proc.stdout, max_items)
             except ValueError as e:
                 last_err = str(e)
-        log(f"claude attempt {attempt} failed: {last_err}")
+        say(f"claude attempt {attempt} failed: {last_err}", debug=True)
         if attempt < attempts:
-            PROGRESS.note(f"claude returned an unusable answer; retrying ({attempt + 1}/{attempts})")
+            say(f"claude returned an unusable answer; retrying ({attempt + 1}/{attempts})")
     raise YtsumError(f"summarisation failed: {last_err}", EXIT_BAD_MODEL_OUTPUT)
 
 
@@ -799,7 +788,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "each run (default: $XDG_DATA_HOME/ytsum/keywords.json, i.e. "
                         "~/.local/share/ytsum/keywords.json)")
     p.add_argument("-q", "--quiet", action="store_true", help="don't show progress on stderr (errors still show)")
-    p.add_argument("-v", "--verbose", action="store_true", help="log commands and decisions to stderr")
+    p.add_argument("-v", "--verbose", action="store_true", help="also show commands and decisions on stderr")
     return p
 
 
@@ -814,9 +803,8 @@ def require(*tools: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    global VERBOSE, PROGRESS
     args = build_parser().parse_args(argv)
-    VERBOSE = args.verbose
+    configure_output(args.quiet, args.verbose)
     started = time.monotonic()
     try:
         if args.max_items < 1:
@@ -830,10 +818,8 @@ def main(argv: list[str] | None = None) -> int:
         require("yt-dlp", *([] if args.transcript_only else ["claude"]))
 
         cached = None if args.no_cache else load_cached_transcript(video_id, args.lang)
-        PROGRESS = Progress(total=(1 if cached else 2) + (0 if args.transcript_only else 1),
-                            enabled=not args.quiet)
         if cached:
-            PROGRESS.step("Loading cached transcript")
+            say("Loading cached transcript…")
             data = cached
         else:
             data = fetch_transcript(video_id, args.lang)
@@ -846,18 +832,19 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.max_words is None:
             args.max_words = default_word_limit(transcript_words)
-            log(f"word limit: {args.max_words} ({WORDS_FRACTION:.0%} of {transcript_words} transcript words, "
-                f"min {MIN_WORDS}, max {MAX_DEFAULT_WORDS})")
+            say(f"word limit: {args.max_words} ({WORDS_FRACTION:.0%} of {transcript_words} transcript words, "
+                f"min {MIN_WORDS}, max {MAX_DEFAULT_WORDS})", debug=True)
 
         out_lang = LANG_NAMES.get(args.lang, args.lang)
         keywords_file = (args.keywords_file or default_keywords_file()).expanduser()
         vocab = load_keywords(keywords_file)
-        log(f"keyword vocabulary: {len(vocab)} keywords from {keywords_file}")
+        say(f"keyword vocabulary: {len(vocab)} keywords from {keywords_file}", debug=True)
         prompt = build_prompt(data, blocks, max_items=args.max_items, word_budget=args.max_words,
                               out_lang=out_lang, focus=args.focus, known_keywords=vocab_for_prompt(vocab))
-        log(f"transcript: {len(blocks)} blocks, ~{len(prompt.split())} words; calling claude ({args.model})")
-        PROGRESS.step(f"Summarising with claude ({args.model}): {transcript_words:,} transcript words, "
-                      f"limit {args.max_words} words")
+        say(f"transcript: {len(blocks)} blocks, ~{len(prompt.split())} words; calling claude ({args.model})",
+            debug=True)
+        say(f"Summarising with claude ({args.model}): {transcript_words:,} transcript words, "
+            f"limit {args.max_words} words…")
         result = call_claude(prompt, SYSTEM_PROMPT, args.model, args.max_items)
         items, glossary = result["items"], result["glossary"]
         keywords = _clean_keywords(result.get("keywords"))
@@ -865,9 +852,8 @@ def main(argv: list[str] | None = None) -> int:
         total = count_words(items, glossary)
         allowed = int(args.max_words * OVERRUN_ALLOWANCE)
         if total > allowed:
-            log(f"summary is {total} words; dropping lowest-ranked points")
-            PROGRESS.note(f"Summary is {total} words, more than 150% of the {args.max_words}-word limit; "
-                          f"dropping the lowest-ranked points")
+            say(f"Summary is {total} words, more than 150% of the {args.max_words}-word limit; "
+                f"dropping the lowest-ranked points")
         items, glossary = enforce_word_limit(items, allowed, glossary)
 
         starts = [t for t, _ in blocks]
@@ -889,15 +875,15 @@ def main(argv: list[str] | None = None) -> int:
         if keywords:
             new = save_keywords(keywords_file, vocab, keywords)
             reused = [k for k in keywords if k not in new]
-            PROGRESS.note("Keywords: " + "; ".join(filter(None, [
+            say("Keywords: " + "; ".join(filter(None, [
                 reused and "reused " + ", ".join(reused),
                 new and "new " + ", ".join(new),
             ])))
 
         def plural(n: int, word: str) -> str:
             return f"{n} {word}" + ("" if n == 1 else "s")
-        PROGRESS.note(f"Done: {plural(len(items), 'point')}, {plural(count_words(items, glossary), 'word')}, "
-                      f"{plural(len(glossary), 'glossary term')}, in {time.monotonic() - started:.0f}s")
+        say(f"Done: {plural(len(items), 'point')}, {plural(count_words(items, glossary), 'word')}, "
+            f"{plural(len(glossary), 'glossary term')}, in {time.monotonic() - started:.0f}s")
         return 0
     except YtsumError as e:
         print(f"ytsum: {e}", file=sys.stderr)

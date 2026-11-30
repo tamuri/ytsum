@@ -386,8 +386,8 @@ def _stub_run(monkeypatch, data, fresh: bool):
     monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: GOOD)
     if fresh:
         def fake_fetch(*a, **k):
-            ytsum.PROGRESS.step("Fetching video information")
-            ytsum.PROGRESS.step("Downloading transcript (en, human-written)")
+            ytsum.say("Fetching video information…")
+            ytsum.say("Downloading transcript (en, human-written)…")
             return data
         monkeypatch.setattr(ytsum, "fetch_transcript", fake_fetch)
     else:
@@ -400,32 +400,39 @@ DATA = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
         "pieces": [[0.0, "hello there."], [30.0, "general remarks."]]}
 
 
+SUMMARISING = "Summarising with claude (sonnet): 4 transcript words, limit 120 words…"
+
+
 def test_progress_fresh_download(monkeypatch, capsys):
     _stub_run(monkeypatch, DATA, fresh=True)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     out, err = capsys.readouterr()
-    steps = [l for l in err.splitlines() if l.startswith("Step")]
-    assert steps == ["Step 1/3 - Fetching video information",
-                     "Step 2/3 - Downloading transcript (en, human-written)",
-                     "Step 3/3 - Summarising with claude (sonnet): 4 transcript words, limit 120 words"]
-    assert err.splitlines()[-1].startswith("  Done: 2 points, 26 words, 2 glossary terms, in ")
-    assert "Step" not in out  # stdout carries only the summary
+    lines = err.splitlines()
+    assert lines[:3] == ["Fetching video information…", "Downloading transcript (en, human-written)…", SUMMARISING]
+    assert lines[-1].startswith("Done: 2 points, 26 words, 2 glossary terms, in ")
+    assert "Fetching" not in out  # stdout carries only the summary
 
 
 def test_progress_cached(monkeypatch, capsys):
     _stub_run(monkeypatch, DATA, fresh=False)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
-    steps = [l for l in capsys.readouterr().err.splitlines() if l.startswith("Step")]
-    assert steps == ["Step 1/2 - Loading cached transcript",
-                     "Step 2/2 - Summarising with claude (sonnet): 4 transcript words, limit 120 words"]
+    assert capsys.readouterr().err.splitlines()[:2] == ["Loading cached transcript…", SUMMARISING]
 
 
 def test_progress_transcript_only_cached(monkeypatch, capsys):
     _stub_run(monkeypatch, DATA, fresh=False)
     assert ytsum.main(["wjZofJX0v4M", "--transcript-only"]) == 0
     out, err = capsys.readouterr()
-    assert err.strip() == "Step 1/1 - Loading cached transcript"
+    assert err == "Loading cached transcript…\n"
     assert out.startswith("[t=0] hello there.")
+
+
+def test_progress_verbose_adds_debug_lines(monkeypatch, capsys):
+    _stub_run(monkeypatch, DATA, fresh=False)
+    assert ytsum.main(["wjZofJX0v4M"]) == 0
+    assert "word limit: 120" not in capsys.readouterr().err
+    assert ytsum.main(["wjZofJX0v4M", "-v"]) == 0
+    assert "word limit: 120" in capsys.readouterr().err
 
 
 def test_progress_quiet(monkeypatch, capsys):
@@ -440,7 +447,7 @@ def test_progress_reports_trimming(monkeypatch, capsys):
     _stub_run(monkeypatch, DATA, fresh=False)
     monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: long)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
-    assert "  Summary is 315 words, more than 150% of the 120-word limit; dropping the lowest-ranked points" \
+    assert "Summary is 315 words, more than 150% of the 120-word limit; dropping the lowest-ranked points" \
         in capsys.readouterr().err
 
 
@@ -449,7 +456,7 @@ def test_progress_done_line_singular(monkeypatch, capsys):
     _stub_run(monkeypatch, DATA, fresh=False)
     monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: one)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
-    assert "  Done: 1 point, 14 words, 1 glossary term, in " in capsys.readouterr().err
+    assert "Done: 1 point, 14 words, 1 glossary term, in " in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("summary_words,expected_items", [
@@ -553,7 +560,7 @@ def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
     out, err = capsys.readouterr()
     assert "Existing keywords (reuse where they fit): machine-learning, physics" in prompts[0]
     assert "tags:\n  - youtube\n  - summary\n  - machine-learning\n  - transformers\n---" in out
-    assert "  Keywords: reused machine-learning; new transformers" in err
+    assert "\nKeywords: reused machine-learning; new transformers" in err
     assert json.loads(kw_file.read_text()) == {"machine-learning": 5, "physics": 1, "transformers": 1}
 
 

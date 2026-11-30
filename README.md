@@ -84,7 +84,8 @@ ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE
 | `--transcript-only` | | Print the cleaned, timestamped transcript (no `claude` call) |
 | `--no-cache` | | Transcripts are cached in `${XDG_CACHE_HOME:-~/.cache}/ytsum/` |
 | `--keywords-file` | `~/.local/share/ytsum/keywords.json` | Keywords used so far (with counts), offered for reuse and updated after each successful run |
-| `-q, --quiet` | | Hide the progress lines (`Step 1/3 - Fetching video information`, …) that are written to stderr; errors still show |
+| `-q, --quiet` | | Hide the progress lines (`Fetching video information…`, …) that are written to stderr; errors still show |
+| `-v, --verbose` | | Also show commands and decisions on stderr |
 
 Exit codes: 1 usage, 2 missing dependency, 3 no transcript, 4 bad model output, 5 download failed.
 
