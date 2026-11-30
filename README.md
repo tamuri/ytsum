@@ -43,12 +43,13 @@ clipped pages in a vault. The note ends with a `Word count: N` line giving the w
 the points and glossary.
 
 The `tags` include 3–6 **topic keywords**. ytsum keeps every keyword it has used, with
-a count, in `~/.local/share/ytsum/keywords.json` (or `--keywords-file`). The most-used
+a count, in `${XDG_DATA_HOME:-~/.local/share}/ytsum/keywords.json` (or `--keywords-file`). The most-used
 ones are offered to Claude for reuse, and a new keyword is only created when none fits,
 so related videos end up with the same tags. Keywords are lowercase and hyphenated,
 and never contain `/` (which Obsidian would read as a nested tag). Point
 `--keywords-file` into your vault to keep the list with your notes, or edit the file to
-merge or remove keywords.
+merge or remove keywords. If the file cannot be read (for example after a typo while
+editing), ytsum stops with an error rather than replacing it.
 
 After the list comes a **Glossary** of up to five technical terms used in the summary,
 each defined in one sentence. It is left out when nothing needs explaining, and its
@@ -76,13 +77,13 @@ ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--model MOD
 | Option | Default | Notes |
 |---|---|---|
 | `-n, --max-items` | 8 | Upper bound on the number of points |
-| `--max-words` | 10% of transcript | Total words, glossary included. Default is 10% of the transcript's words, at least 120 and at most 750. A value given here replaces the default and may be above 750 |
+| `--max-words` | 10% of transcript | Total words, glossary included. Default is 10% of the transcript's words, at least 120 and at most 750. A value given here (10 or more) replaces the default and may be above 750 |
 | `--focus` | — | Replace the automatic "what matters here" guess, e.g. `--focus "commands used"` |
 | `--model` | `sonnet` | Passed to `claude --model` |
 | `--dir` | — | Save to `DIR/<video title>.md` instead of printing; prints the path. Characters that are invalid in filenames or break Obsidian links (`/\:*?"<>\|#^[]`) are removed, spaces are kept, and an existing file is never overwritten (`Title (2).md` instead) |
 | `--transcript-only` | | Print the cleaned, timestamped transcript (no `claude` call) |
-| `--no-cache` | | Transcripts are cached in `${XDG_CACHE_HOME:-~/.cache}/ytsum/` |
-| `--keywords-file` | `~/.local/share/ytsum/keywords.json` | Keywords used so far (with counts), offered for reuse and updated after each successful run |
+| `--no-cache` | | Download the transcript again instead of using the cached copy. Transcripts are cached in `${XDG_CACHE_HOME:-~/.cache}/ytsum/` |
+| `--keywords-file` | `${XDG_DATA_HOME:-~/.local/share}/ytsum/keywords.json` | Keywords used so far (with counts), offered for reuse and updated after each successful run |
 | `-q, --quiet` | | Hide the progress lines (`Fetching video information…`, …) that are written to stderr; errors still show |
 | `-v, --verbose` | | Also show commands and decisions on stderr |
 
@@ -97,6 +98,7 @@ Exit codes: 0 success, 1 failure (the message on stderr says why), 2 invalid com
 3. Downloads the track as json3, merges it into ~20–35 s blocks tagged `[t=SECONDS]`.
 4. `claude -p --json-schema … --tools ""` returns ranked items with `start_seconds`.
    It runs with no tools, in an empty directory, and the transcript is treated as untrusted data.
+   An unusable answer is retried once.
 5. The script checks the length: Claude aims for N words; anything over 1.5×N loses its
    lowest-ranked points. Finally the script snaps timestamps to real block starts and
    builds the links.
