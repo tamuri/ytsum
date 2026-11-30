@@ -303,20 +303,27 @@ def load_keywords(path: Path) -> dict[str, int]:
     return vocab
 
 
-def save_keywords(path: Path, vocab: dict[str, int], used: list[str]) -> list[str]:
-    """Add `used` to the vocabulary and write it atomically. Returns the keywords that were new."""
-    new = [k for k in used if k not in vocab]
-    updated = dict(vocab)
-    for k in used:
-        updated[k] = updated.get(k, 0) + 1
+def record_keywords(path: Path, vocab: dict[str, int], keywords: list[str]) -> None:
+    """Count this run's keywords in the vocabulary file and report which were new."""
+    if not keywords:
+        return
+    counts = dict(vocab)
+    for k in keywords:
+        counts[k] = counts.get(k, 0) + 1
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        # Write a temporary file and rename it, so an interrupted write cannot damage the vocabulary.
         tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(dict(sorted(updated.items())), indent=1, ensure_ascii=False) + "\n")
+        tmp.write_text(json.dumps(dict(sorted(counts.items())), indent=1, ensure_ascii=False) + "\n")
         os.replace(tmp, path)
     except OSError as e:
         say(f"Could not update keywords file {path}: {e.strerror}")
-    return new
+    reused = [k for k in keywords if k in vocab]
+    new = [k for k in keywords if k not in vocab]
+    say("Keywords: " + "; ".join(filter(None, [
+        reused and "reused " + ", ".join(reused),
+        new and "new " + ", ".join(new),
+    ])))
 
 
 def vocab_for_prompt(vocab: dict[str, int]) -> list[str]:
@@ -789,17 +796,6 @@ def write_output(summary: dict, directory: Path | None) -> None:
         print(save_output(content, directory.expanduser(), safe_filename(meta["title"], meta["id"])))
     else:
         sys.stdout.write(content)
-
-
-def record_keywords(path: Path, vocab: dict[str, int], keywords: list[str]) -> None:
-    if not keywords:
-        return
-    new = save_keywords(path, vocab, keywords)
-    reused = [k for k in keywords if k not in new]
-    say("Keywords: " + "; ".join(filter(None, [
-        reused and "reused " + ", ".join(reused),
-        new and "new " + ", ".join(new),
-    ])))
 
 
 def _plural(n: int, word: str) -> str:

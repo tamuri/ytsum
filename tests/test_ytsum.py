@@ -523,10 +523,10 @@ def test_parse_claude_includes_keywords():
 def test_keyword_store_roundtrip(tmp_path):
     path = tmp_path / "sub" / "keywords.json"
     assert ytsum.load_keywords(path) == {}
-    assert ytsum.save_keywords(path, {}, ["ai", "physics"]) == ["ai", "physics"]
+    ytsum.record_keywords(path, {}, ["ai", "physics"])
     vocab = ytsum.load_keywords(path)
     assert vocab == {"ai": 1, "physics": 1}
-    assert ytsum.save_keywords(path, vocab, ["ai", "chemistry"]) == ["chemistry"]
+    ytsum.record_keywords(path, vocab, ["ai", "chemistry"])
     assert ytsum.load_keywords(path) == {"ai": 2, "chemistry": 1, "physics": 1}
     assert not list(path.parent.glob("*.tmp"))
 
