@@ -206,18 +206,16 @@ def test_enforce_word_limit_drops_glossary_terms_of_dropped_items():
     assert [g["term"] for g in gl] == ["attention"]
 
 
-def test_enforce_word_limit_trims_glossary_before_truncating():
+def test_enforce_word_limit_keeps_glossary_of_kept_items():
     items = [item(5, 90)]
-    glossary = [{"term": "a", "definition": " ".join(["d"] * 4)} for _ in range(3)]  # 5 words each
-    out, gl = ytsum.enforce_word_limit(items, 100, glossary)
-    assert len(gl) == 1 and out == items
-    assert ytsum.count_words(out, gl) <= 100
+    glossary = [{"term": "t", "definition": " ".join(["d"] * 4)} for _ in range(3)]  # 5 words each
+    assert ytsum.enforce_word_limit(items, 100, glossary) == (items, glossary)  # over, but nothing to drop
 
 
-def test_enforce_word_limit_truncates_single_item():
-    out, _ = ytsum.enforce_word_limit([item(5, 1000)], 500)
-    assert ytsum.count_words(out) <= 500
-    assert out[0]["summary"].endswith("…")
+def test_enforce_word_limit_keeps_top_item_whole():
+    items = [item(5, 1000)]
+    out, _ = ytsum.enforce_word_limit(items, 500)
+    assert out == items
 
 
 def test_snap_timestamp():
@@ -373,7 +371,7 @@ def test_cli_default_word_limit_scales_with_transcript(monkeypatch, capsys):
     assert ytsum.main(["wjZofJX0v4M", "--format", "json"]) == 0
     j = json.loads(capsys.readouterr().out)
     assert j["word_count"] <= 375  # 150% of the 250-word limit
-    assert "Word budget (titles + summaries + glossary combined): 212 words" in calls[0]
+    assert "Word budget (titles + summaries + glossary combined): 250 words" in calls[0]
     # An explicit --max-words wins over the computed default.
     assert ytsum.main(["wjZofJX0v4M", "--format", "json", "--max-words", "100"]) == 0
     assert json.loads(capsys.readouterr().out)["word_count"] <= 150  # 150% of 100
@@ -459,13 +457,12 @@ def test_progress_quiet(monkeypatch, capsys):
     assert err == "" and out.startswith("---")
 
 
-def test_progress_reports_shortening(monkeypatch, capsys):
+def test_progress_reports_trimming(monkeypatch, capsys):
     long = {"video_type": "talk", "glossary": [], "items": [item(5, 100, n) for n in range(3)]}
     _stub_run(monkeypatch, DATA, fresh=False)
-    responses = iter([long, GOOD])
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: next(responses))
+    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: long)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
-    assert "  Summary is 315 words, more than 150% of the 120-word limit; asking claude to shorten it" \
+    assert "  Summary is 315 words, more than 150% of the 120-word limit; dropping the lowest-ranked points" \
         in capsys.readouterr().err
 
 
@@ -477,34 +474,22 @@ def test_progress_done_line_singular(monkeypatch, capsys):
     assert "  Done: 1 point, 14 words, 1 glossary term, in " in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("summary_words,expect_shorten", [
-    (40, False),   # 3 items x 45 = 135 words: over 120 but within 150% (180) -> accepted as is
-    (55, False),   # 3 x 60 = 180: exactly 150% -> accepted as is
-    (56, True),    # 3 x 61 = 183: more than 150% -> ask claude to shorten
+@pytest.mark.parametrize("summary_words,expected_items", [
+    (40, 3),   # 3 items x 45 = 135 words: over 120 but within 150% (180) -> kept as is
+    (55, 3),   # 3 x 60 = 180: exactly 150% -> kept as is
+    (56, 2),   # 3 x 61 = 183: more than 150% -> lowest-ranked point dropped
+    (95, 1),   # 3 x 100 = 300: 2 items = 200 > 180 -> only the top point is kept
 ])
-def test_shorten_only_above_150_percent(monkeypatch, capsys, summary_words, expect_shorten):
+def test_trim_only_above_150_percent(monkeypatch, capsys, summary_words, expected_items):
     long = {"video_type": "talk", "glossary": [], "items": [item(5, summary_words, n) for n in range(3)]}
     _stub_run(monkeypatch, DATA, fresh=False)
     calls = []
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: calls.append(a) or (long if len(calls) == 1 else GOOD))
-    assert ytsum.main(["wjZofJX0v4M", "--format", "json"]) == 0
-    out, err = capsys.readouterr()
-    assert (len(calls) == 2) == expect_shorten
-    assert ("asking claude to shorten" in err) == expect_shorten
-    words = json.loads(out)["word_count"]
-    if expect_shorten:
-        assert words == 26  # claude's shortened answer (GOOD)
-    else:
-        assert words == 3 * (5 + summary_words)  # untouched: nothing dropped
-
-
-def test_shortened_result_still_over_150_percent_is_trimmed(monkeypatch, capsys):
-    long = {"video_type": "talk", "glossary": [], "items": [item(5, 95, n) for n in range(3)]}  # 300 words
-    _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: long)  # "shortening" changes nothing
+    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: calls.append(a) or long)
     assert ytsum.main(["wjZofJX0v4M", "--format", "json"]) == 0
     j = json.loads(capsys.readouterr().out)
-    assert j["word_count"] == 100 and len(j["items"]) == 1  # 2 items = 200 > 180, so 1 is kept
+    assert len(calls) == 1
+    assert len(j["items"]) == expected_items
+    assert j["word_count"] == expected_items * (5 + summary_words)
 
 
 # --- keywords ----------------------------------------------------------------
