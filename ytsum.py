@@ -410,8 +410,7 @@ usual name. If a list of existing keywords is given, reuse those that fit, \
 spelled exactly as listed; create a new keyword only when no existing one \
 covers the topic.
 
-Writing style: write clear, complete, well-formed sentences in British English \
-(British spelling and usage, e.g. "summarise", "colour", "programme"). Prefer a \
+Writing style: write clear, complete, well-formed sentences. Prefer a \
 clearer description over terseness: no telegraphic note-style fragments, no \
 dropped articles, and briefly explain jargon when the point depends on it.
 
@@ -720,7 +719,8 @@ def save_output(content: str, directory: Path, stem: str, ext: str) -> Path:
 # --------------------------------------------------------------------------
 
 LANG_NAMES = {
-    "en": "British English", "es": "Spanish", "fr": "French", "de": "German", "it": "Italian",
+    "en": 'British English (British spelling and usage, e.g. "summarise", "colour", "programme")',
+    "es": "Spanish", "fr": "French", "de": "German", "it": "Italian",
     "pt": "Portuguese", "nl": "Dutch", "ja": "Japanese", "ko": "Korean", "zh": "Chinese",
     "ru": "Russian", "ar": "Arabic", "hi": "Hindi",
 }
