@@ -54,6 +54,16 @@ def configure_output(quiet: bool, verbose: bool) -> None:
     logger.setLevel(logging.WARNING if quiet else logging.DEBUG if verbose else logging.INFO)
 
 
+def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    say("$ " + " ".join(cmd if len(" ".join(cmd)) < 300 else cmd[:6] + ["..."]), debug=True)
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+
+def _last_line(s: str) -> str:
+    lines = [l for l in (s or "").strip().splitlines() if l.strip()]
+    return lines[-1] if lines else ""
+
+
 # --------------------------------------------------------------------------
 # URL handling
 # --------------------------------------------------------------------------
@@ -175,20 +185,6 @@ def format_transcript(blocks: list[tuple[int, str]]) -> str:
     return "\n".join(f"[t={t}] {text}" for t, text in blocks)
 
 
-def cache_dir() -> Path:
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    return Path(base) / "ytsum"
-
-
-def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    say("$ " + " ".join(cmd if len(" ".join(cmd)) < 300 else cmd[:6] + ["..."]), debug=True)
-    return subprocess.run(cmd, capture_output=True, text=True, **kw)
-
-
-def cache_file_for(video_id: str) -> Path:
-    return cache_dir() / f"{video_id}.json"
-
-
 def fetch_transcript(video_id: str) -> dict:
     """Download metadata and captions.
 
@@ -247,9 +243,33 @@ def fetch_transcript(video_id: str) -> dict:
     }
 
 
-def _last_line(s: str) -> str:
-    lines = [l for l in (s or "").strip().splitlines() if l.strip()]
-    return lines[-1] if lines else ""
+def cache_file_for(video_id: str) -> Path:
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "ytsum" / f"{video_id}.json"
+
+
+def get_transcript(video_id: str, use_cache: bool) -> tuple[dict, list[tuple[int, str]]]:
+    """The video's data and its transcript as timestamped blocks.
+
+    Reads the cache when use_cache is set; anything downloaded is (re)written to the cache.
+    """
+    cache_file = cache_file_for(video_id)
+    data = None
+    if use_cache and cache_file.exists():
+        try:
+            data = json.loads(cache_file.read_text())
+            say("Loading cached transcript…")
+            say(f"using cached transcript {cache_file}", debug=True)
+        except (OSError, json.JSONDecodeError):
+            say("cache unreadable, refetching", debug=True)
+    if data is None:
+        data = fetch_transcript(video_id)
+        try:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(json.dumps(data))
+        except OSError as e:
+            say(f"could not write cache: {e}", debug=True)
+    return data, make_blocks(data["pieces"])
 
 
 # --------------------------------------------------------------------------
@@ -725,30 +745,6 @@ def check_args(args: argparse.Namespace) -> None:
         raise YtsumError("--max-words must be at least 10")
     if args.dir and args.transcript_only:
         raise YtsumError("--dir cannot be combined with --transcript-only")
-
-
-def get_transcript(video_id: str, use_cache: bool) -> tuple[dict, list[tuple[int, str]]]:
-    """The video's data and its transcript as timestamped blocks.
-
-    Reads the cache when use_cache is set; anything downloaded is (re)written to the cache.
-    """
-    cache_file = cache_file_for(video_id)
-    data = None
-    if use_cache and cache_file.exists():
-        try:
-            data = json.loads(cache_file.read_text())
-            say("Loading cached transcript…")
-            say(f"using cached transcript {cache_file}", debug=True)
-        except (OSError, json.JSONDecodeError):
-            say("cache unreadable, refetching", debug=True)
-    if data is None:
-        data = fetch_transcript(video_id)
-        try:
-            cache_file.parent.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(json.dumps(data))
-        except OSError as e:
-            say(f"could not write cache: {e}", debug=True)
-    return data, make_blocks(data["pieces"])
 
 
 def summarise(data: dict, blocks: list[tuple[int, str]], vocab: dict[str, int], *, max_items: int,
