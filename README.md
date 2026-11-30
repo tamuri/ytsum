@@ -35,6 +35,10 @@ The output is Markdown with [Obsidian properties](https://help.obsidian.md/prope
 (YAML front matter). The keys match Obsidian Web Clipper's, so the notes sit alongside
 clipped pages in a vault.
 
+After the list comes a **Glossary** of up to five technical terms used in the summary,
+each defined in one sentence. It is left out when nothing needs explaining, and its
+words count towards the 500-word limit.
+
 ## Requirements
 
 - [`uv`](https://docs.astral.sh/uv/) (runs the script; Python is fetched automatically if needed)

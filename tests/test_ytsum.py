@@ -119,6 +119,9 @@ def envelope(structured=None, result="", is_error=False):
 GOOD = {"video_type": "explainer", "items": [
     {"title": "Attention shares context", "summary": "Tokens exchange meaning.", "start_seconds": 372},
     {"title": "Embeddings", "summary": "Words become vectors.", "start_seconds": 100},
+], "glossary": [
+    {"term": "Tokens", "definition": "Small chunks of text the model reads."},
+    {"term": "Embeddings", "definition": "Vectors that represent the meaning of tokens."},
 ]}
 
 
@@ -126,6 +129,16 @@ def test_parse_claude_structured():
     out = ytsum.parse_claude_output(envelope(GOOD), max_items=8)
     assert out["video_type"] == "explainer"
     assert [i["start_seconds"] for i in out["items"]] == [372, 100]
+    assert [g["term"] for g in out["glossary"]] == ["Tokens", "Embeddings"]
+
+
+def test_parse_claude_glossary_is_optional_and_lenient():
+    out = ytsum.parse_claude_output(envelope({"items": GOOD["items"]}), max_items=8)
+    assert out["glossary"] == []
+    glossary = [{"term": "ok", "definition": "fine"}, {"term": "", "definition": "x"}, "junk",
+                {"term": "no definition"}] + [{"term": f"t{n}", "definition": "d"} for n in range(9)]
+    out = ytsum.parse_claude_output(envelope({"items": GOOD["items"], "glossary": glossary}), max_items=8)
+    assert [g["term"] for g in out["glossary"]] == ["ok", "t0", "t1", "t2", "t3"]
 
 
 def test_parse_claude_falls_back_to_result_text():
@@ -154,18 +167,40 @@ def item(title_words, summary_words, t=0):
 
 def test_enforce_word_limit_noop():
     items = [item(3, 20), item(3, 20)]
-    assert ytsum.enforce_word_limit(items, 500) == items
+    glossary = [{"term": "t", "definition": "a b c"}]
+    assert ytsum.enforce_word_limit(items, 500, glossary) == (items, glossary)
 
 
 def test_enforce_word_limit_drops_lowest_ranked():
     items = [item(5, 100, 1), item(5, 100, 2), item(5, 100, 3)]
-    out = ytsum.enforce_word_limit(items, 250)
+    out, _ = ytsum.enforce_word_limit(items, 250)
     assert [i["start_seconds"] for i in out] == [1, 2]
     assert ytsum.count_words(out) <= 250
 
 
+def test_count_words_includes_glossary():
+    assert ytsum.count_words([item(2, 3)], [{"term": "big word", "definition": "one two three"}]) == 10
+
+
+def test_enforce_word_limit_drops_glossary_terms_of_dropped_items():
+    items = [{"title": "Attention", "summary": " ".join(["s"] * 100), "start_seconds": 1},
+             {"title": "Logits", "summary": " ".join(["s"] * 100), "start_seconds": 2}]
+    glossary = [{"term": "attention", "definition": "d"}, {"term": "logits", "definition": "d"}]
+    out, gl = ytsum.enforce_word_limit(items, 150, glossary)
+    assert [i["title"] for i in out] == ["Attention"]
+    assert [g["term"] for g in gl] == ["attention"]
+
+
+def test_enforce_word_limit_trims_glossary_before_truncating():
+    items = [item(5, 90)]
+    glossary = [{"term": "a", "definition": " ".join(["d"] * 4)} for _ in range(3)]  # 5 words each
+    out, gl = ytsum.enforce_word_limit(items, 100, glossary)
+    assert len(gl) == 1 and out == items
+    assert ytsum.count_words(out, gl) <= 100
+
+
 def test_enforce_word_limit_truncates_single_item():
-    out = ytsum.enforce_word_limit([item(5, 1000)], 500)
+    out, _ = ytsum.enforce_word_limit([item(5, 1000)], 500)
     assert ytsum.count_words(out) <= 500
     assert out[0]["summary"].endswith("…")
 
@@ -191,6 +226,16 @@ def test_render_text_plain():
     assert "1. Attention shares context" in out
     assert "▶ 6:12  https://youtu.be/wjZofJX0v4M?t=372" in out
     assert "\033[" not in out
+    assert "Glossary" not in out
+
+
+def test_render_text_glossary():
+    items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
+    out = ytsum.render_text(META, items, color=False, glossary=GOOD["glossary"])
+    assert out.rstrip().endswith("Glossary\n\n   Tokens: Small chunks of text the model reads.\n"
+                                 "   Embeddings: Vectors that represent the meaning of tokens.")
+    colored = ytsum.render_text(META, items, color=True, glossary=GOOD["glossary"])
+    assert "\033[1mTokens\033[0m: Small chunks" in colored
 
 
 def test_render_md():
@@ -208,6 +253,17 @@ def test_render_md():
     assert "# [Transformers](https://youtu.be/wjZofJX0v4M)" in body
     assert "1. **Attention shares context** — [▶ 6:12](https://youtu.be/wjZofJX0v4M?t=372)\n" \
            "   Tokens exchange meaning." in body
+    assert "Glossary" not in body
+
+
+def test_render_md_glossary():
+    items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
+    glossary = GOOD["glossary"] + [{"term": "snake_case [x]", "definition": "d"}]
+    out = ytsum.render_md(META, "", items, "2026-11-29", glossary)
+    assert out.endswith("## Glossary\n\n"
+                        "- **Tokens**: Small chunks of text the model reads.\n"
+                        "- **Embeddings**: Vectors that represent the meaning of tokens.\n"
+                        "- **snake\\_case \\[x\\]**: d\n")
 
 
 def test_render_md_escapes_awkward_titles():
@@ -220,8 +276,9 @@ def test_render_md_escapes_awkward_titles():
 
 def test_render_json():
     items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
-    j = json.loads(ytsum.render_json(META, "explainer", items))
-    assert j["word_count"] == 6 and j["items"][0]["start_seconds"] == 372
+    j = json.loads(ytsum.render_json(META, "explainer", items, GOOD["glossary"]))
+    assert j["word_count"] == 6 + 8 + 8 and j["items"][0]["start_seconds"] == 372
+    assert j["glossary"] == GOOD["glossary"]
 
 
 # --- saving to a directory ---------------------------------------------------
