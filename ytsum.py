@@ -499,8 +499,8 @@ def parse_claude_output(stdout: str) -> dict:
     # --json-schema guarantees the shape of structured_output, so only check that it is there.
     if not out or not out.get("items"):
         raise ValueError("claude response had no structured output with items")
-    return {"video_type": out["video_type"], "items": out["items"], "glossary": out["glossary"],
-            "keywords": _clean_keywords(out["keywords"])}
+    out["keywords"] = _clean_keywords(out["keywords"])
+    return out
 
 
 def _clean_keywords(raw: list[str]) -> list[str]:
@@ -762,7 +762,6 @@ def summarise(data: dict, blocks: list[tuple[int, str]], vocab: dict[str, int], 
 
     prompt = build_prompt(data, blocks, max_items=max_items, word_budget=max_words, focus=focus,
                           known_keywords=vocab_for_prompt(vocab))
-    say(f"transcript: {len(blocks)} blocks, ~{len(prompt.split())} words; calling claude ({model})", debug=True)
     say(f"Summarising with claude ({model}): {transcript_words:,} transcript words, limit {max_words} words…")
     result = call_claude(prompt, model, max_items)
 

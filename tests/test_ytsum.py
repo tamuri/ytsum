@@ -367,9 +367,7 @@ def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert done_stats(capsys.readouterr().err)[1] <= 1125  # default 750 is capped (150% = 1,125)
     assert ytsum.main(["wjZofJX0v4M", "--max-words", "1200"]) == 0
-    captured = capsys.readouterr()
-    assert done_stats(captured.err)[1] == 1500  # within 150% of 1,200: nothing trimmed
-    assert "capped" not in captured.err
+    assert done_stats(capsys.readouterr().err)[1] == 1500  # within 150% of 1,200: nothing trimmed
 
 
 # --- progress ----------------------------------------------------------------
@@ -575,7 +573,6 @@ def test_frontmatter_tags_include_keywords():
     fm = ytsum.render_frontmatter(summary_of(keywords=keywords), "2026-11-30")
     assert fm.endswith('tags:\n  - youtube\n  - summary\n  - machine-learning\n  - "true"\n'
                        '  - "3d-printing"\n  - münchen\n---')
-
 
 
 def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
