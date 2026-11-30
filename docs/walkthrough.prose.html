@@ -1,145 +1,4 @@
-<!DOCTYPE html>
-<html lang="en-GB">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ytsum.py — a walk-through</title>
-<style>
-:root {
-  --bg: #fff; --fg: #111; --mute: #6f6f6f; --str: #555; --hair: #dcdcdc; --red: #da291c;
-  --sans: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", "Nimbus Sans", sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  --side: 17rem; --gut: 5rem; --measure: 36rem;
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #121212; --fg: #ededed; --mute: #9b9b9b; --str: #b9b9b9; --hair: #383838; --red: #ff5b4d; }
-}
-* { box-sizing: border-box; }
-html { font: 100%/1.5 var(--sans); background: var(--bg); color: var(--fg); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-body { margin: 0; }
-a { color: inherit; text-decoration: underline; text-decoration-color: var(--red); text-decoration-thickness: 1px; text-underline-offset: .2em; }
-a:hover { background: var(--red); color: var(--bg); text-decoration: none; }
-a.x { color: var(--red); text-decoration: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
-a.x:hover { color: var(--bg); }
-a.pn { text-decoration-style: dotted; }
-code, kbd, pre { font-family: var(--mono); }
-code, kbd { font-size: .875em; }
-p { margin: 0 0 .85rem; }
-ol, ul { margin: 0 0 .85rem; padding-left: 1.25rem; }
-li { margin-bottom: .3rem; }
-
-/* Sidebar */
-aside { position: fixed; top: 0; bottom: 0; left: 0; width: var(--side); display: flex; flex-direction: column; border-right: 1px solid var(--fg); background: var(--bg); }
-.brand { display: block; padding: 1.5rem 1.25rem 1.25rem; font-size: 1.5rem; font-weight: 700; letter-spacing: -.04em; line-height: 1; text-decoration: none; }
-.brand:hover { background: none; color: inherit; }
-.brand span, h1 span { color: var(--red); }
-#toc { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 0 1.25rem 1.5rem; font-size: .8125rem; line-height: 1.3; }
-#toc a { display: grid; grid-template-columns: 1.75rem 1fr; padding: .22rem 0; text-decoration: none; }
-#toc a:hover { background: none; color: var(--red); }
-#toc a b { font-weight: 400; color: var(--mute); font-variant-numeric: tabular-nums; }
-#toc a.aux { display: block; padding-left: 1.75rem; }
-#toc a.part { display: block; margin-top: 1.1rem; padding-top: .5rem; border-top: 1px solid var(--fg); font-size: .6875rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-#toc a.part:first-child { margin-top: 0; }
-#toc a[aria-current], #toc a[aria-current] b { color: var(--red); font-weight: 700; }
-#rel { max-height: 40vh; overflow-y: auto; padding: .75rem 1.25rem 1rem; border-top: 1px solid var(--fg); font-size: .75rem; line-height: 1.35; }
-#rel:empty { display: none; }
-#rel h2 { margin: .8rem 0 .25rem; font-size: .6875rem; font-weight: 400; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
-#rel h2:first-child { margin-top: 0; }
-#rel a { display: flex; justify-content: space-between; gap: .75rem; padding: .12rem 0; text-decoration: none; }
-#rel a:hover { background: none; color: var(--red); }
-#rel a span:last-child { color: var(--red); font-variant-numeric: tabular-nums; }
-.keys { margin: 0; padding: .6rem 1.25rem; border-top: 1px solid var(--hair); font-size: .6875rem; color: var(--mute); }
-kbd { padding: 0 .35em; border: 1px solid currentColor; }
-
-/* Page */
-main { margin-left: var(--side); max-width: 84rem; padding: 4.5rem 3rem 8rem calc(var(--gut) + 2.5rem); }
-main :where(p, ul, ol, table, h3) { max-width: var(--measure); }
-header { padding-top: 1rem; border-top: .5rem solid var(--fg); }
-.kicker { margin: 0; font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; }
-h1 { margin: 3rem 0 2.25rem; font-size: clamp(4.5rem, 13vw, 10rem); font-weight: 700; letter-spacing: -.06em; line-height: .8; }
-.lede { max-width: 37rem; margin: 0 0 3rem; font-size: 1.375rem; line-height: 1.35; letter-spacing: -.01em; }
-.facts { display: grid; grid-template-columns: repeat(4, 1fr); margin: 0; border-top: 1px solid var(--fg); }
-.facts div { padding-top: .6rem; }
-.facts dt { font-size: .6875rem; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }
-.facts dd { margin: 0; font-size: 2.5rem; font-weight: 700; letter-spacing: -.04em; line-height: 1.15; }
-h2.part { margin: 8rem 0 1.5rem; padding-top: .75rem; border-top: .25rem solid var(--fg); font-size: 2.75rem; font-weight: 700; letter-spacing: -.04em; line-height: 1; scroll-margin-top: 1rem; }
-h2.part span { display: block; margin-bottom: 1.5rem; font-size: .75rem; font-weight: 400; letter-spacing: .08em; text-transform: uppercase; color: var(--red); }
-.intro { font-size: 1.125rem; line-height: 1.4; }
-.sec, .aux { margin-top: 4.5rem; scroll-margin-top: 1.5rem; }
-h3 { position: relative; margin: 0 0 .6rem; font-size: 1.125rem; font-weight: 700; letter-spacing: -.01em; line-height: 1.25; }
-h3 .n { position: absolute; left: calc(-1 * var(--gut)); color: var(--red); text-decoration: none; font-variant-numeric: tabular-nums; }
-h3 .n:hover { background: none; color: var(--red); }
-.sec:target h3 { color: var(--red); }
-
-/* Code */
-pre { margin: 1.5rem 0 0 calc(-1 * var(--gut)); padding: .8rem 0 .9rem; border-top: 1px solid var(--fg); font-size: .8125rem; line-height: 1.6; overflow-x: auto; tab-size: 4; }
-pre .l::before { counter-increment: ln; content: counter(ln); display: inline-block; width: var(--gut); color: var(--mute); -webkit-user-select: none; user-select: none; }
-pre + p { margin-top: 1.25rem; }
-pre.out { padding-left: var(--gut); border-bottom: 1px solid var(--hair); }
-pre .k { font-weight: 700; }
-pre .q { color: var(--str); }
-pre .c { color: var(--mute); font-style: italic; }
-pre .d { color: var(--red); font-weight: 700; }
-.used { max-width: none; margin: 0 0 0 calc(-1 * var(--gut)); padding: .6rem 0 0 var(--gut); border-top: 1px solid var(--hair); list-style: none; font-size: .8125rem; color: var(--mute); }
-.used li { margin: 0 0 .15rem; }
-.used code { color: var(--fg); }
-
-/* Tables and lists that sit on the grid */
-table { width: 100%; margin: 1.25rem 0; border-collapse: collapse; font-size: .9375rem; }
-td { padding: .4rem 1.5rem .4rem 0; border-bottom: 1px solid var(--hair); text-align: left; vertical-align: top; }
-tr:first-child td { border-top: 1px solid var(--fg); }
-td:first-child { white-space: nowrap; }
-td:last-child { padding-right: 0; }
-.wrap td { white-space: normal; }
-.wrap tr:nth-child(odd) td { border-bottom: 0; padding-bottom: 0; }
-.flow { max-width: none; margin: 1.5rem 0 0 calc(-1 * var(--gut)); padding: 0; border-top: 1px solid var(--fg); list-style: none; counter-reset: step; }
-.flow li { position: relative; display: grid; grid-template-columns: 13rem 1fr auto; gap: 1.5rem; margin: 0; padding: .55rem 0 .55rem var(--gut); border-bottom: 1px solid var(--hair); counter-increment: step; }
-.flow li::before { content: counter(step, decimal-leading-zero); position: absolute; left: 0; top: .55rem; color: var(--mute); font-variant-numeric: tabular-nums; }
-.index, .map { max-width: none; margin: 1.25rem 0 0; padding: 0; list-style: none; font-size: .8125rem; column-gap: 2.5rem; }
-.index { columns: 3 15rem; }
-.map { columns: 2 22rem; }
-.index li, .map li { margin: 0; padding: .25rem 0; border-bottom: 1px solid var(--hair); break-inside: avoid; }
-.index a { margin-left: .35rem; color: var(--mute); text-decoration: none; font-variant-numeric: tabular-nums; }
-.index a.def { color: var(--red); text-decoration: underline; }
-.index a:hover { color: var(--bg); }
-.map li { display: grid; grid-template-columns: 5rem 1fr; }
-.map span { color: var(--mute); font-variant-numeric: tabular-nums; }
-.map a { text-decoration: none; }
-.map b { margin-right: .35rem; color: var(--red); font-weight: 400; }
-.map a:hover b { color: var(--bg); }
-footer { margin-top: 8rem; padding-top: .75rem; border-top: 1px solid var(--fg); font-size: .8125rem; color: var(--mute); }
-
-@media (max-width: 64rem) {
-  :root { --gut: 2.75rem; }
-  aside { position: static; width: auto; border-right: 0; border-bottom: 1px solid var(--fg); }
-  #toc { max-height: 14rem; }
-  #rel, .keys { display: none; }
-  main { margin-left: 0; padding: 2.5rem 1.25rem 5rem calc(var(--gut) + 1.25rem); }
-  .facts { grid-template-columns: repeat(2, 1fr); row-gap: 1rem; }
-  .flow li { grid-template-columns: 1fr auto; gap: .25rem 1rem; }
-  .flow li span { grid-column: 1 / -1; grid-row: 2; }
-}
-@media print {
-  aside { display: none; }
-  main { margin: 0; max-width: none; padding: 0 0 0 var(--gut); }
-  pre { overflow: visible; white-space: pre-wrap; }
-  h3 { break-after: avoid; }
-}
-</style>
-</head>
-<body>
-
-<aside>
-<a class="brand" href="#top">ytsum<span>.py</span></a>
-<nav id="toc" aria-label="Contents">
-<a class="part" href="#top">Preface</a>
-<!--TOC-->
-</nav>
-<div id="rel"></div>
-</aside>
-
-<main>
 
 <header id="top">
 <p class="kicker">A walk-through of the source</p>
@@ -218,7 +77,7 @@ tags:
 <h3>A script that runs itself</h3>
 <p>The first line makes the file its own launcher. <code>env -S</code> splits the rest of the line into words, so executing <code>ytsum.py</code> runs <code>uv run --script ytsum.py</code>. The comment block beneath it is inline script metadata (<a href="https://peps.python.org/pep-0723/">PEP 723</a>): <a href="https://docs.astral.sh/uv/guides/scripts/">uv</a> reads it, supplies a Python of version 3.10 or later, and finds nothing to install, because the list of dependencies is empty. Installing the program is a single symbolic link.</p>
 <p>The imports bear this out: every one is from the standard library. The work that needs more is done by two other programs found on the <code>PATH</code> ({§require}).</p>
-<pre data-src="1-25"></pre>
+<pre data-src="ytsum.py:1-25"></pre>
 </section>
 
 <section class="sec" id="main">
@@ -232,9 +91,9 @@ tags:
 <li>Summarise ({§summarise}), write the note ({§write-output}), and only then record the keywords ({§record}).</li>
 </ol>
 <p>The function takes its arguments as a parameter and returns an exit status instead of exiting, which is how the tests call it. The closing message gives the counts and the time taken, measured on the monotonic clock, which a change to the system time cannot disturb.</p>
-<pre data-src="802-838"></pre>
+<pre data-src="ytsum.py:802-838"></pre>
 <p><code>_plural</code> keeps that closing message grammatical: “1 point”, “2 points”.</p>
-<pre data-src="798-799"></pre>
+<pre data-src="ytsum.py:798-799"></pre>
 </section>
 
 <section class="sec" id="errors">
@@ -246,7 +105,7 @@ tags:
 <tr><td><code>2</code></td><td>argparse rejected the command line.</td></tr>
 <tr><td><code>130</code></td><td>Interrupted with Ctrl-C: 128 plus 2, the shell's convention for SIGINT.</td></tr>
 </table>
-<pre data-src="37-38"></pre>
+<pre data-src="ytsum.py:37-38"></pre>
 </section>
 
 <section class="sec" id="say">
@@ -254,14 +113,14 @@ tags:
 <p>Standard output carries the result and nothing else: the note, or with <code>--dir</code> the path of the saved file. The program can therefore be redirected and piped. Everything said along the way goes to standard error through <code>say</code>.</p>
 <p>There are two kinds of message. Progress lines are logged at INFO; details, such as the commands run and the decisions taken, at DEBUG. <code>configure_output</code> sets the threshold: INFO normally, DEBUG with <code>-v</code>, and WARNING with <code>-q</code>, which silences both because <code>say</code> never logs higher than INFO. If both flags are given, <code>-q</code> wins.</p>
 <p>The handler list is replaced, not extended, so calling <code>main</code> twice in one process does not print every line twice. Error messages do not pass through the logger at all, which is why <code>-q</code> cannot hide them.</p>
-<pre data-src="41-54"></pre>
+<pre data-src="ytsum.py:41-54"></pre>
 </section>
 
 <section class="sec" id="run">
 <h3>Running other programs</h3>
 <p>Both external tools are run the same way: as a list of arguments with no shell in between, and with their output captured as text. Since no shell reads the command, nothing in an address or a title needs quoting. <code>run</code> does not judge the exit status. Each caller does, because each has its own message to give.</p>
 <p>With <code>-v</code> the command is shown first. A command of 300 characters or more is cut to its first six words; this is for the call to <code>claude</code> ({§call-claude}), which carries the whole system prompt and a JSON schema as arguments. <code>_last_line</code> picks out the last non-blank line of a program's error output, which is usually the line that says what went wrong.</p>
-<pre data-src="57-64"></pre>
+<pre data-src="ytsum.py:57-64"></pre>
 </section>
 
 
@@ -272,19 +131,19 @@ tags:
 <h3>The arguments</h3>
 <p>One positional argument and ten options. Three defaults deserve a note. <code>--max-words</code> defaults to <code>None</code>, which means “work it out from the length of the transcript” ({§word-limit}). <code>--model</code> defaults to <code>DEFAULT_MODEL</code>. <code>--keywords-file</code> also defaults to <code>None</code>; its real default is computed later ({§vocab}), where the environment is consulted.</p>
 <p>The word counts quoted in the help text are interpolated from the constants, so the two cannot disagree. A per-cent sign is written <code>%%</code> because argparse applies <code>%</code>-formatting to help strings.</p>
-<pre data-src="705-730"></pre>
+<pre data-src="ytsum.py:705-730"></pre>
 </section>
 
 <section class="sec" id="check-args">
 <h3>Three rules argparse cannot express</h3>
 <p>argparse has already made sure that numbers are numbers. Three more rules are checked by hand: at least one point, a word limit of at least ten, and no <code>--dir</code> together with <code>--transcript-only</code>, since there would be no note to save. A violation is a <code>YtsumError</code>, so it ends the run with status 1, not the 2 that argparse uses for its own complaints.</p>
-<pre data-src="743-749"></pre>
+<pre data-src="ytsum.py:743-749"></pre>
 </section>
 
 <section class="sec" id="require">
 <h3>Two tools on the PATH</h3>
 <p><code>shutil.which</code> looks for each tool as a shell would. Everything missing is reported in one message, each tool with a hint on how to get it, so the user is not sent round the loop twice.</p>
-<pre data-src="733-740"></pre>
+<pre data-src="ytsum.py:733-740"></pre>
 </section>
 
 <section class="sec" id="parse-id">
@@ -299,7 +158,7 @@ tags:
 </table>
 <p>A missing scheme is supplied so that <code>urlparse</code> can find the host name, from which <code>www.</code> and <code>m.</code> are removed. Whatever is extracted must still match <code>_ID_RE</code>.</p>
 <p>The host is tested by its ending. That admits <code>music.youtube.com</code>, and would equally admit a look-alike domain that merely ends in <code>youtube.com</code>. It does no harm: only the id is kept, and every later request is built from the id alone ({§fetch-meta}).</p>
-<pre data-src="71-95"></pre>
+<pre data-src="ytsum.py:71-95"></pre>
 </section>
 
 
@@ -311,9 +170,9 @@ tags:
 <p><code>get_transcript</code> is the only door into this part. It returns two things. <code>data</code> is a dictionary holding the video's details (<code>meta</code>), the caption track that was chosen (<code>track</code>) and the raw caption fragments (<code>pieces</code>). <code>blocks</code> is those fragments merged into passages ({§blocks}).</p>
 <p>Fetching takes two calls to yt-dlp ({§fetch-meta}), so whatever is fetched is kept, as one JSON file per video. Nothing expires. <code>--no-cache</code> skips the reading but not the writing, and so refreshes the entry. A cache that cannot be read is treated as absent, and one that cannot be written costs only a remark under <code>-v</code>: the cache is a convenience and is never allowed to fail a run.</p>
 <p>The cache holds the raw pieces, not the blocks. Blocks are rebuilt on every run, so the rule for building them can change without making one cached file stale. (After a trip through JSON, the <code>(start, text)</code> tuples come back as two-element lists. Nothing downstream minds.)</p>
-<pre data-src="253-274"></pre>
+<pre data-src="ytsum.py:253-274"></pre>
 <p>The file lives in the user's cache directory, by the <a href="https://specifications.freedesktop.org/basedir-spec/latest/">XDG convention</a>: <code>$XDG_CACHE_HOME</code> if it is set, otherwise <code>~/.cache</code>.</p>
-<pre data-src="248-250"></pre>
+<pre data-src="ytsum.py:248-250"></pre>
 </section>
 
 <section class="sec" id="fetch-meta">
@@ -321,7 +180,7 @@ tags:
 <p><code>fetch_transcript</code> calls yt-dlp twice, inside a temporary directory. The first call, shown here, downloads nothing but a description of the video, which <code>-J</code> prints as a single JSON document. The function keeps seven fields of it as <code>meta</code>. The rest is used once, to choose a caption track ({§choose-track}), and then forgotten.</p>
 <p>The document is also written to <code>info.json</code>, because the second call ({§fetch-subs}) can load it instead of asking again. Note the address: it is rebuilt from the id, so what the user typed never reaches yt-dlp.</p>
 <p>The idiom <code>info.get("title") or ""</code> covers a key that is present but null as well as one that is missing. Chapters, if the uploader made any, are reduced to a start time in whole seconds and a title; they are later offered to Claude as a map of the video ({§build-prompt}).</p>
-<pre data-src="190-217"></pre>
+<pre data-src="ytsum.py:190-217"></pre>
 </section>
 
 <section class="sec" id="choose-track">
@@ -336,34 +195,34 @@ tags:
 <li>any other automatic captions, which is to say a machine translation.</li>
 </ol>
 <p>English, the language the summary will be written in, comes first. A machine translation comes last because, as the docstring says, Claude translates better. Sorting the keys makes the choice repeatable, and <code>live_chat</code>, which is not speech, is set aside. When yt-dlp does not report the video's language, the second turn of the loop matches nothing and the search moves on.</p>
-<pre data-src="117-140"></pre>
+<pre data-src="ytsum.py:117-140"></pre>
 </section>
 
 <section class="sec" id="fetch-subs">
 <h3>Fetching: the captions</h3>
 <p>The second call downloads one caption track. <code>--load-info-json</code> hands back the description saved a moment ago, so the video is not looked up again. <code>--sub-langs</code> takes regular expressions; escaping the key and anchoring it at both ends selects the chosen track and no other. The format requested is <code>json3</code>, which keeps the timing of every fragment ({§json3}).</p>
 <p>Success requires both a zero exit status and a file where one is expected. When the <code>with</code> block ends the temporary directory disappears; by then everything of value is in memory. The returned <code>track</code> records which captions were used. Its <code>lang</code> is the bare language code: <code>en</code> for <code>en-orig</code>, <code>pt</code> for <code>pt-BR</code>.</p>
-<pre data-src="219-245"></pre>
+<pre data-src="ytsum.py:219-245"></pre>
 </section>
 
 <section class="sec" id="json3">
 <h3>Reading json3</h3>
 <p>A json3 file is a list of <code>events</code>. An event that carries text has a start time in milliseconds (<code>tStartMs</code>) and a list of segments (<code>segs</code>), each holding a few words in <code>utf8</code>. Events without segments are skipped.</p>
 <p>Each remaining event becomes one piece of text. Sound descriptions such as <code>[Music]</code> and <code>[Applause]</code> are removed (the pattern is any bracketed run of up to twenty letters and spaces), white space is collapsed, and whatever is then empty is dropped. Finally the pieces are sorted by start time.</p>
-<pre data-src="143-161"></pre>
+<pre data-src="ytsum.py:143-161"></pre>
 </section>
 
 <section class="sec" id="blocks">
 <h3>Blocks of twenty to thirty-five seconds</h3>
 <p>A caption piece is a few words: too small to cite, and a timestamp on every one would cost more than the words themselves. <code>make_blocks</code> merges pieces into passages, each labelled with the second at which it starts. That label is the only thing Claude can point to ({§prompt-fields}), so the size of a block is the precision of every link in the note.</p>
 <p>Before each piece is added, the function asks how long the current block has been running. After 20 seconds it closes the block as soon as the last piece ends a sentence. After 35 seconds it closes the block regardless. Captions without punctuation, as automatic ones often are, simply get a block about every 35 seconds.</p>
-<pre data-src="164-183"></pre>
+<pre data-src="ytsum.py:164-183"></pre>
 </section>
 
 <section class="sec" id="format">
 <h3>The transcript as text</h3>
 <p>One line per block, each beginning with its start time in the form <code>[t=95]</code>. This is the text Claude reads, and what <code>--transcript-only</code> prints. The integer after <code>t=</code> is the handle by which a point is tied back to a moment in the video ({§timestamps}).</p>
-<pre data-src="186-187"></pre>
+<pre data-src="ytsum.py:186-187"></pre>
 </section>
 
 
@@ -374,7 +233,7 @@ tags:
 <h3>A file of keywords</h3>
 <p>The vocabulary is one JSON object that maps each keyword to the number of times it has been used. It is the user's data, not a cache, so it lives in the XDG data directory unless <code>--keywords-file</code> puts it somewhere else, such as in the vault beside the notes.</p>
 <p>A note gets three to six keywords, a range the schema enforces ({§schema}). At most 400 are offered to Claude ({§vocab-prompt}). The two <code>FIXED_TAGS</code> go on every note ({§frontmatter}) and so tell no two notes apart; they are refused as keywords ({§normalise}).</p>
-<pre data-src="281-288"></pre>
+<pre data-src="ytsum.py:281-288"></pre>
 </section>
 
 <section class="sec" id="normalise">
@@ -389,20 +248,20 @@ tags:
 <tr><td><code>YouTube</code></td><td>Nothing: it is a fixed tag.</td></tr>
 </table>
 <p>The function is applied in both directions: to what Claude returns ({§parse-output}) and to what is read from the file ({§load-keywords}), so a vocabulary edited by hand is held to the same rule.</p>
-<pre data-src="291-304"></pre>
+<pre data-src="ytsum.py:291-304"></pre>
 </section>
 
 <section class="sec" id="load-keywords">
 <h3>Reading the vocabulary</h3>
 <p>A missing file is an empty vocabulary, so the first run needs no setup. A file that exists but cannot be understood is another matter. The run would end by writing the vocabulary back ({§record}), and writing over a file that failed to parse would destroy whatever the user had in it. So the program stops, and says what to do.</p>
 <p>Keys are normalised on the way in. The counts of keys that normalise to the same keyword, such as <code>Machine Learning</code> and <code>machine-learning</code>, are added together. An entry whose count is not an integer is ignored.</p>
-<pre data-src="307-325"></pre>
+<pre data-src="ytsum.py:307-325"></pre>
 </section>
 
 <section class="sec" id="vocab-prompt">
 <h3>What Claude is shown</h3>
 <p>The 400 most-used keywords, ties broken alphabetically, and then put into alphabetical order. The selection is by popularity; the presentation is neutral, and the same vocabulary always gives the same text.</p>
-<pre data-src="351-353"></pre>
+<pre data-src="ytsum.py:351-353"></pre>
 </section>
 
 <section class="sec" id="record">
@@ -410,7 +269,7 @@ tags:
 <p>This is the last step of a run ({§main}), taken once the note exists, so a run that fails leaves the vocabulary as it was. Each keyword of the new note gains one. The file is written sorted, one keyword to a line, with accented letters left readable.</p>
 <p>The write goes to a temporary file beside the real one, which is then renamed over it. A rename replaces the file in one step, so an interruption leaves either the old vocabulary or the new and never half of one. If the write fails, the note has already been delivered; the program says so and carries on.</p>
 <p>The closing message tells the user which keywords were reused and which are new. Each <code>and</code> expression yields an empty list when there is nothing to report, and <code>filter(None, …)</code> discards it.</p>
-<pre data-src="328-348"></pre>
+<pre data-src="ytsum.py:328-348"></pre>
 </section>
 
 
@@ -421,7 +280,7 @@ tags:
 <h3>The conductor</h3>
 <p><code>summarise</code> has three movements. This is the first; the others follow in {§trim} and {§link}. It counts the words of the transcript, settles the word limit ({§word-limit}), assembles the prompt ({§build-prompt}) and hands it to Claude ({§call-claude}).</p>
 <p>The keyword-only parameters after the <code>*</code> mirror four command-line options. What comes back in <code>result</code> has a shape fixed by a schema ({§schema}).</p>
-<pre data-src="752-768"></pre>
+<pre data-src="ytsum.py:752-768"></pre>
 </section>
 
 <section class="sec" id="word-limit">
@@ -436,15 +295,15 @@ tags:
 </table>
 <p>The limit is used twice, and differently. Claude is told the limit itself and asked to respect it ({§build-prompt}). The program enforces one and a half times as much, <code>OVERRUN_ALLOWANCE</code>, and cuts only what exceeds that ({§trim}). The instruction is exact; the enforcement leaves room for a writer who counts approximately.</p>
 <p><code>DEFAULT_MODEL</code> shares the block but not the subject. It is the model named to <code>claude</code> when <code>--model</code> is not given ({§parser}).</p>
-<pre data-src="27-34"></pre>
-<pre data-src="551-553"></pre>
+<pre data-src="ytsum.py:27-34"></pre>
+<pre data-src="ytsum.py:551-553"></pre>
 </section>
 
 <section class="sec" id="prompt-method">
 <h3>The system prompt: method</h3>
 <p>The instructions that do not change from one video to the next are a single string constant, shown here in three pieces. A backslash at the end of a line inside the string joins that line to the next, so each paragraph reaches Claude unbroken while the source stays narrow.</p>
 <p>The method has three steps. First, decide what kind of video this is, because what is worth keeping from a tutorial (steps, commands) is not what is worth keeping from an interview (opinions, stories). A <code>--focus</code> from the user overrides the guess. Second, extract substance and not structure: “X works by Y”, never “the speaker introduces X”. Third, rank by importance; the capitals insist that this is not the order of the video.</p>
-<pre data-src="360-377"></pre>
+<pre data-src="ytsum.py:360-377"></pre>
 </section>
 
 <section class="sec" id="prompt-fields">
@@ -453,28 +312,28 @@ tags:
 <p><b>Items.</b> A title of at most eight words, a summary of up to five sentences, and <code>start_seconds</code>, which “MUST be one of the t= values in the transcript” ({§format}). The program does not rely on being obeyed ({§timestamps}).</p>
 <p><b>Glossary.</b> At most five terms, each used “exactly as it appears in the summaries”. The exact wording matters later: when points are cut, a term is kept only if it can still be found in the text that remains ({§enforce}).</p>
 <p><b>Keywords.</b> The form is laid down (English, lower case, hyphens, singular) and so is the policy: reuse a listed keyword that fits, and make a new one only when none does ({§vocab-prompt}).</p>
-<pre data-src="379-401"></pre>
+<pre data-src="ytsum.py:379-401"></pre>
 </section>
 
 <section class="sec" id="prompt-rules">
 <h3>The system prompt: style, limits, trust</h3>
 <p>The remainder sets the tone and the boundaries. Whole sentences are preferred to compressed notes. The word budget covers titles, summaries and glossary together, and “fewer, well-explained items are better than many terse ones”. The output is British English whatever the language of the video, and obvious errors in automatic captions are to be corrected without comment.</p>
 <p>The last sentence is about safety. A transcript is text written by a stranger, and may contain something that reads like an instruction. Claude is told to treat it as data; {§call-claude} lists what else stands behind that request.</p>
-<pre data-src="403-415"></pre>
+<pre data-src="ytsum.py:403-415"></pre>
 </section>
 
 <section class="sec" id="schema">
 <h3>The shape of the answer</h3>
 <p>Prose asks; a schema fixes. <code>output_schema</code> builds a JSON Schema that is passed to <code>claude</code> with <code>--json-schema</code>: a <code>video_type</code>, between one and <code>max_items</code> items, at most five glossary entries and three to six keywords. No property may be missing and none may be added. The program then trusts the shape of what comes back ({§parse-output}).</p>
 <p>The limits that can be counted are therefore stated twice, once in the prompt and once in the schema. A number of words cannot be expressed in a schema, so that is checked afterwards ({§trim}).</p>
-<pre data-src="417-462"></pre>
+<pre data-src="ytsum.py:417-462"></pre>
 </section>
 
 <section class="sec" id="build-prompt">
 <h3>The user prompt</h3>
 <p>Everything particular to this video goes into the second half of the prompt. First come seven header lines: title, channel, duration, the language and kind of the captions, and the three limits. Then the user's focus, if there is one; the uploader's chapters, if there are any; and the known keywords. Last is the transcript ({§format}) between <code>&lt;transcript&gt;</code> tags, which mark plainly where data begins and ends.</p>
 <p>The line about keywords is always present. With an empty vocabulary it reads “none yet”.</p>
-<pre data-src="465-489"></pre>
+<pre data-src="ytsum.py:465-489"></pre>
 </section>
 
 <section class="sec" id="call-claude">
@@ -492,7 +351,7 @@ tags:
 <p>The prompt itself travels on standard input. Each attempt runs in a fresh, empty directory, so that no project instructions (a <code>CLAUDE.md</code>) lying in the user's current directory can colour the answer.</p>
 <p>The precautions add up. The transcript is a stranger's text, and it is met with an instruction to treat it as data ({§prompt-rules}), a model with no tools, an empty directory, and an answer that must fit a schema. What comes back is cleaned again: keywords are normalised ({§normalise}), timestamps snapped ({§timestamps}), titles escaped ({§render-md}).</p>
 <p>There are two attempts. A non-zero exit status and an unusable answer are treated alike: the reason is remembered, shown under <code>-v</code>, and the call is repeated once. After a second failure the last reason becomes the error message.</p>
-<pre data-src="517-543"></pre>
+<pre data-src="ytsum.py:517-543"></pre>
 </section>
 
 <section class="sec" id="parse-output">
@@ -500,7 +359,7 @@ tags:
 <p><code>claude</code> prints one JSON object. The function reads <code>is_error</code>, with the explanation in <code>result</code> or <code>subtype</code>, and <code>structured_output</code>, the answer in the shape of the schema. Since the schema guarantees that shape, the only check is that there is an answer and that it has at least one item.</p>
 <p>Problems are raised as <code>ValueError</code> and not as <code>YtsumError</code>. They are not yet the user's concern, because the caller will try again ({§call-claude}).</p>
 <p>The keywords are normalised here ({§normalise}) and duplicates removed, keeping the order. A keyword that normalises to nothing is dropped, so the list can come out shorter than the three the schema demanded.</p>
-<pre data-src="492-514"></pre>
+<pre data-src="ytsum.py:492-514"></pre>
 </section>
 
 
@@ -510,28 +369,28 @@ tags:
 <section class="sec" id="trim">
 <h3>Second movement: the word limit</h3>
 <p>Back in <code>summarise</code> ({§summarise}). The allowance is one and a half times the limit ({§word-limit}). If the answer is longer, the user is told, and the lowest-ranked points go ({§enforce}). The call to <code>enforce_word_limit</code> is unconditional; within the allowance it changes nothing.</p>
-<pre data-src="770-776"></pre>
+<pre data-src="ytsum.py:770-776"></pre>
 </section>
 
 <section class="sec" id="enforce">
 <h3>Counting and cutting</h3>
 <p>A word is whatever <code>str.split</code> says it is. <code>count_words</code> adds up titles, summaries, glossary terms and definitions. The same total is printed at the foot of the note ({§render-md}).</p>
 <p>Because the items are ranked, cutting is simple: drop from the end until the total fits. The first item is never dropped, so the result can still be over the limit. If anything was cut, the glossary is reduced to the terms that still occur, ignoring case, in the titles and summaries that remain.</p>
-<pre data-src="556-574"></pre>
+<pre data-src="ytsum.py:556-574"></pre>
 </section>
 
 <section class="sec" id="link">
 <h3>Third movement: links</h3>
 <p>The last act of <code>summarise</code>. Each surviving item has its timestamp snapped to the start of a real block ({§timestamps}) and gains a URL that opens the video at that second. The items are not edited in place: each entry of <code>linked</code> is a new dictionary, the old one spread into it with one key replaced and one added. The dictionary returned is everything the renderers need ({§write-output}).</p>
-<pre data-src="778-785"></pre>
+<pre data-src="ytsum.py:778-785"></pre>
 </section>
 
 <section class="sec" id="timestamps">
 <h3>Timestamps and links</h3>
 <p>Claude was told to answer with a <code>t=</code> value from the transcript ({§prompt-fields}). <code>snap_timestamp</code> makes sure of it by returning the latest block start that is not after the given time. With blocks starting at 0, 31, 62, 95 and 130, an answer of 100 becomes 95. A link thus begins slightly before its point and never after it. A value earlier than the first block becomes 0.</p>
-<pre data-src="577-579"></pre>
+<pre data-src="ytsum.py:577-579"></pre>
 <p><code>watch_url</code> uses the short <code>youtu.be</code> form. For second 0, or with no second given, it leaves out <code>?t=</code>; that is how the heading of the note links to the whole video. <code>fmt_time</code> prints seconds as <code>1:38</code> or <code>1:02:05</code>, and <code>?</code> for a duration that yt-dlp did not report.</p>
-<pre data-src="98-109"></pre>
+<pre data-src="ytsum.py:98-109"></pre>
 </section>
 
 
@@ -541,32 +400,32 @@ tags:
 <section class="sec" id="write-output">
 <h3>Print or save</h3>
 <p>The note is rendered once ({§render-md}), with today's date. Without <code>--dir</code> it is written to standard output. With <code>--dir</code> it is saved under the video's title ({§filename}, {§save}) and the path of the new file is printed instead, where a script can pick it up. The video id stands in if the title leaves nothing usable.</p>
-<pre data-src="788-795"></pre>
+<pre data-src="ytsum.py:788-795"></pre>
 </section>
 
 <section class="sec" id="render-md">
 <h3>The body of the note</h3>
 <p>The note is built as a list of lines: front matter ({§frontmatter}); a heading that links to the video; a byline of channel and duration; the numbered points; the glossary, if there is one; and the word count ({§enforce}).</p>
 <p>Each point is two lines of a list item: the title in bold with its timestamp link, then the summary, indented by the width of the number so that Markdown keeps it inside the item. That is three spaces under <code>1.</code> and four under <code>10.</code></p>
-<pre data-src="636-659"></pre>
+<pre data-src="ytsum.py:636-659"></pre>
 <p>Titles, glossary terms and the channel name pass through <code>_md_escape</code>, which puts a backslash before the six characters that could begin a link, emphasis or code. Summaries and definitions are left as Claude wrote them.</p>
-<pre data-src="592-594"></pre>
+<pre data-src="ytsum.py:592-594"></pre>
 </section>
 
 <section class="sec" id="frontmatter">
 <h3>Front matter</h3>
 <p>Obsidian reads a YAML block at the top of a note as its properties. The keys follow those of Obsidian Web Clipper where it has one, so these notes sit comfortably beside clipped web pages.</p>
 <p>A line is written only when there is something to put on it. <code>source</code> is the full <code>watch</code> address. The tags are the two fixed ones ({§vocab}) followed by the keywords of this note. Free text is quoted ({§yaml}).</p>
-<pre data-src="613-633"></pre>
+<pre data-src="ytsum.py:613-633"></pre>
 </section>
 
 <section class="sec" id="yaml">
 <h3>Small helpers for YAML and dates</h3>
 <p>The YAML is written by hand, which is safe only because every value that could cause trouble goes through one of these.</p>
 <p><code>_yaml_str</code> rests on a convenient fact: a JSON string is also a valid YAML double-quoted string. Letting <code>json.dumps</code> do the quoting takes care of colons, quotation marks and <code>#</code> in a title. The duration is quoted the same way, so that no parser can take <code>27:14</code> for anything but text.</p>
-<pre data-src="587-589"></pre>
+<pre data-src="ytsum.py:587-589"></pre>
 <p><code>_iso_date</code> turns yt-dlp's <code>20240401</code> into <code>2024-04-01</code>, and gives nothing if the date is absent or malformed. <code>_yaml_tag</code> writes a tag bare, as Obsidian itself would, unless YAML would read it as something other than text: a word such as <code>no</code> or <code>null</code>, or anything that does not begin with a letter.</p>
-<pre data-src="597-610"></pre>
+<pre data-src="ytsum.py:597-610"></pre>
 </section>
 
 <section class="sec" id="filename">
@@ -581,14 +440,14 @@ tags:
 <tr><td>→ the video id</td></tr>
 </table>
 <p>The limit on length is in bytes, which is how file systems count: 200, leaving room for a suffix such as <code>(2)</code> and the extension within the usual 255. Cutting bytes can split a character in two; decoding with <code>errors="ignore"</code> discards the fragment.</p>
-<pre data-src="666-679"></pre>
+<pre data-src="ytsum.py:666-679"></pre>
 </section>
 
 <section class="sec" id="save">
 <h3>Never overwrite</h3>
 <p>The file is opened in mode <code>"x"</code>, exclusive creation: the operating system creates it only if nothing of that name exists, and otherwise reports an error. Checking and creating are one step, so no other process can slip a file in between. If the name is taken, the loop tries <code>Title (2).md</code>, then <code>Title (3).md</code>, and so on. An existing note is never replaced; summarising a video twice gives two notes.</p>
 <p>Any other failure, such as a lack of permission or of space, becomes a <code>YtsumError</code> carrying the system's own explanation.</p>
-<pre data-src="682-698"></pre>
+<pre data-src="ytsum.py:682-698"></pre>
 </section>
 
 
@@ -610,112 +469,3 @@ tags:
 <footer>
 <p>This page describes <code>ytsum.py</code> at commit <code>@@COMMIT@@</code>. The code, the line numbers and every cross-reference were produced mechanically from that file, and the code was checked against it line for line. If the file changes, this page will no longer match it. The program's tests are in <code>tests/test_ytsum.py</code>.</p>
 </footer>
-
-</main>
-
-<script>
-(function () {
-  'use strict';
-  var toc = document.getElementById('toc');
-  var rel = document.getElementById('rel');
-  var links = [].slice.call(toc.querySelectorAll('a'));
-  var targets = links.map(function (a) { return document.getElementById(a.hash.slice(1)); });
-  var byHash = {};
-  var current = -1;
-  var pending = false;
-
-  links.forEach(function (a) { byHash[a.hash] = a; });
-
-  // One line of the "related" panel: a label on the left, a section number on the right.
-  function entry(hash, name) {
-    var nav = byHash[hash];
-    var a = document.createElement('a');
-    var label = document.createElement(name ? 'code' : 'span');
-    var number = document.createElement('span');
-    a.href = hash;
-    label.textContent = name || nav.querySelector('span').textContent;
-    number.textContent = '§' + nav.querySelector('b').textContent;
-    a.appendChild(label);
-    a.appendChild(number);
-    return a;
-  }
-
-  function group(title, anchors, byName) {
-    var seen = {};
-    var heading;
-    anchors.forEach(function (x) {
-      var key = byName ? x.textContent : x.hash;
-      if (seen[key] || !byHash[x.hash]) return;
-      seen[key] = true;
-      if (!heading) {
-        heading = document.createElement('h2');
-        heading.textContent = title;
-        rel.appendChild(heading);
-      }
-      rel.appendChild(entry(x.hash, byName ? x.textContent : ''));
-    });
-  }
-
-  // The neighbours of a section are read from its own links: names in its code, and its "used in" list.
-  function related(el) {
-    rel.textContent = '';
-    if (!el || !el.classList.contains('sec')) return;
-    var find = function (selector) { return [].slice.call(el.querySelectorAll(selector)); };
-    group('This section uses', find('pre a.r'), true);
-    group('Used in', find('.used li:not(.cont) a'), false);
-    group('Continues', find('.used li.cont a'), false);
-  }
-
-  function update() {
-    var i, a, index = -1;
-    pending = false;
-    for (i = 0; i < targets.length; i++) {
-      if (targets[i].getBoundingClientRect().top > 140) break;
-      index = i;
-    }
-    if (window.innerHeight + window.pageYOffset >= document.documentElement.scrollHeight - 2) {
-      index = targets.length - 1;
-    }
-    if (index === current) return;
-    if (current >= 0) links[current].removeAttribute('aria-current');
-    current = index;
-    if (index < 0) { related(null); return; }
-    a = links[index];
-    a.setAttribute('aria-current', 'true');
-    if (a.offsetTop < toc.scrollTop) {
-      toc.scrollTop = a.offsetTop - 8;
-    } else if (a.offsetTop + a.offsetHeight > toc.scrollTop + toc.clientHeight) {
-      toc.scrollTop = a.offsetTop + a.offsetHeight - toc.clientHeight + 8;
-    }
-    related(targets[index]);
-  }
-
-  function schedule() {
-    if (pending) return;
-    pending = true;
-    window.requestAnimationFrame(update);
-  }
-
-  window.addEventListener('scroll', schedule, { passive: true });
-  window.addEventListener('resize', schedule);
-
-  // j and k step to the next and previous heading.
-  document.addEventListener('keydown', function (e) {
-    var step = e.key === 'j' ? 1 : e.key === 'k' ? -1 : 0;
-    var i;
-    if (!step || e.metaKey || e.ctrlKey || e.altKey) return;
-    i = Math.max(0, Math.min(targets.length - 1, current + step));
-    window.location.replace(links[i].hash);
-    targets[i].scrollIntoView();
-  });
-
-  var keys = document.createElement('p');
-  keys.className = 'keys';
-  keys.innerHTML = '<kbd>j</kbd> next &nbsp; <kbd>k</kbd> previous';
-  rel.parentNode.appendChild(keys);
-
-  update();
-})();
-</script>
-</body>
-</html>

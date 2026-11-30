@@ -76,6 +76,8 @@ h3 .n:hover { background: none; color: var(--red); }
 pre { margin: 1.5rem 0 0 calc(-1 * var(--gut)); padding: .8rem 0 .9rem; border-top: 1px solid var(--fg); font-size: .8125rem; line-height: 1.6; overflow-x: auto; tab-size: 4; }
 pre .l::before { counter-increment: ln; content: counter(ln); display: inline-block; width: var(--gut); color: var(--mute); -webkit-user-select: none; user-select: none; }
 pre + p { margin-top: 1.25rem; }
+.file { max-width: none; margin: 1.5rem 0 .3rem calc(-1 * var(--gut)); font: .75rem/1.4 var(--mono); color: var(--mute); }
+.file + pre { margin-top: 0; }
 pre.out { padding-left: var(--gut); border-bottom: 1px solid var(--hair); }
 pre .k { font-weight: 700; }
 pre .q { color: var(--str); }
@@ -103,10 +105,12 @@ td:last-child { padding-right: 0; }
 .index a { margin-left: .35rem; color: var(--mute); text-decoration: none; font-variant-numeric: tabular-nums; }
 .index a.def { color: var(--red); text-decoration: underline; }
 .index a:hover { color: var(--bg); }
+.index i { margin-left: .35rem; font-style: normal; color: var(--mute); }
 .map li { display: grid; grid-template-columns: 5rem 1fr; }
 .map span { color: var(--mute); font-variant-numeric: tabular-nums; }
 .map a { text-decoration: none; }
 .map b { margin-right: .35rem; color: var(--red); font-weight: 400; }
+.map li.head { display: block; margin-top: .75rem; border-bottom: 1px solid var(--fg); break-after: avoid; }
 .map a:hover b { color: var(--bg); }
 footer { margin-top: 8rem; padding-top: .75rem; border-top: 1px solid var(--fg); font-size: .8125rem; color: var(--mute); }
 
@@ -1662,7 +1666,8 @@ tags:
     var seen = {};
     var heading;
     anchors.forEach(function (x) {
-      var key = byName ? x.textContent : x.hash;
+      var name = byName ? x.getAttribute('data-n') || x.textContent : '';
+      var key = x.hash + ' ' + name;
       if (seen[key] || !byHash[x.hash]) return;
       seen[key] = true;
       if (!heading) {
@@ -1670,7 +1675,7 @@ tags:
         heading.textContent = title;
         rel.appendChild(heading);
       }
-      rel.appendChild(entry(x.hash, byName ? x.textContent : ''));
+      rel.appendChild(entry(x.hash, name));
     });
   }
 
