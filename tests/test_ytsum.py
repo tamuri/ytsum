@@ -221,11 +221,10 @@ def test_enforce_word_limit_keeps_top_item_whole():
 
 def test_snap_timestamp():
     starts = [0, 22, 47, 70]
-    assert ytsum.snap_timestamp(47, starts, 100) == 47
-    assert ytsum.snap_timestamp(50, starts, 100) == 47
-    assert ytsum.snap_timestamp(-5, starts, 100) == 0
-    assert ytsum.snap_timestamp(9999, starts, 100) == 70
-    assert ytsum.snap_timestamp(9999, starts, None) == 70
+    assert ytsum.snap_timestamp(47, starts) == 47
+    assert ytsum.snap_timestamp(50, starts) == 47
+    assert ytsum.snap_timestamp(-5, starts) == 0
+    assert ytsum.snap_timestamp(9999, starts) == 70
 
 
 # --- rendering ---------------------------------------------------------------

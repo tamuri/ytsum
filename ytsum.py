@@ -618,18 +618,9 @@ def enforce_word_limit(items: list[dict], max_words: int,
     return items, glossary
 
 
-def snap_timestamp(t: int, block_starts: list[int], duration: float | None) -> int:
-    """Clamp to the video and snap to the latest block start at or before t."""
-    if duration:
-        t = min(t, int(duration))
-    t = max(t, 0)
-    best = 0
-    for s in block_starts:
-        if s <= t:
-            best = s
-        else:
-            break
-    return best
+def snap_timestamp(t: int, block_starts: list[int]) -> int:
+    """The latest block start at or before t (0 if there is none)."""
+    return max((s for s in block_starts if s <= t), default=0)
 
 
 # --------------------------------------------------------------------------
@@ -849,7 +840,7 @@ def summarise(data: dict, blocks: list[tuple[int, str]], vocab: dict[str, int], 
 
     starts = [t for t, _ in blocks]
     for it in items:
-        it["start_seconds"] = snap_timestamp(it["start_seconds"], starts, meta.get("duration"))
+        it["start_seconds"] = snap_timestamp(it["start_seconds"], starts)
         it["url"] = watch_url(meta["id"], it["start_seconds"])
 
     return {"meta": meta, "video_type": result["video_type"], "items": items, "glossary": glossary,
