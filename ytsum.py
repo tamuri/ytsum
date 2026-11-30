@@ -117,17 +117,19 @@ def fmt_time(seconds: float | int | None) -> str:
 def choose_track(meta: dict) -> tuple[str, bool] | None:
     """Pick the best caption track. Returns (track_key, is_auto) or None.
 
-    Preference: human subs in the video's language > original-language auto captions >
-    any human subs > any auto captions. Machine-translated captions come last
-    because Claude translates better.
+    Preference: English, then the video's own language (in each: human subs, then the
+    original auto captions) > any original auto captions > any human subs > any auto
+    captions. Machine-translated captions come last because Claude translates better.
     """
     manual = sorted(k for k in (meta.get("subtitles") or {}) if k != "live_chat")
     auto = sorted(meta.get("automatic_captions") or {})
-    orig = meta.get("language")
 
-    for k in manual:
-        if orig and k.split("-")[0] == orig:
-            return k, False
+    for lang in ("en", meta.get("language")):
+        for k in manual:
+            if k.split("-")[0] == lang:
+                return k, False
+        if f"{lang}-orig" in auto:
+            return f"{lang}-orig", True
     for k in auto:
         if k.endswith("-orig"):
             return k, True

@@ -92,9 +92,10 @@ Exit codes: 0 success, 1 failure (the message on stderr says why), 2 invalid com
 ## How it works
 
 1. `yt-dlp -J` fetches metadata (title, duration, chapters, caption list).
-2. Picks a caption track: human subs in the video's own language → original-language
-   auto captions → any other human subs → any auto captions (machine-translated captions
-   are a last resort; Claude translates better).
+2. Picks a caption track: English if the video has it (human subs, then original English
+   auto captions) → the same in the video's own language → any other original auto
+   captions → any human subs → any auto captions (machine-translated captions are a last
+   resort; Claude translates better).
 3. Downloads the track as json3, merges it into ~20–35 s blocks tagged `[t=SECONDS]`.
 4. `claude -p --json-schema … --tools ""` returns ranked items with `start_seconds`.
    It runs with no tools, in an empty directory, and the transcript is treated as untrusted data.

@@ -71,11 +71,20 @@ def test_prefers_original_asr_over_translated():
     assert ytsum.choose_track(meta([], ["en-orig", "fr", "de"], "en")) == ("en-orig", True)
 
 
+def test_english_wins_when_it_exists():
+    # Several "-orig" tracks (seen on a real English video): English, not the alphabetically first.
+    assert ytsum.choose_track(meta([], ["ar-orig", "en-orig", "ar", "en"])) == ("en-orig", True)
+    assert ytsum.choose_track(meta([], ["ar-orig", "en-orig", "ar", "en"], "ar")) == ("en-orig", True)
+    # Human-written English subtitles on a German video.
+    assert ytsum.choose_track(meta(["en"], ["de-orig", "en"], "de")) == ("en", False)
+
+
 def test_foreign_video_uses_original_language():
-    # German video: use the German captions, not English ones. Claude translates.
+    # German video without English captions of its own: use the German ones, not
+    # machine-translated English. Claude translates.
     assert ytsum.choose_track(meta([], ["de-orig", "en", "fr"], "de")) == ("de-orig", True)
     assert ytsum.choose_track(meta(["de"], ["de-orig", "en"], "de")) == ("de", False)
-    assert ytsum.choose_track(meta(["en"], ["de-orig", "en"], "de")) == ("de-orig", True)
+    assert ytsum.choose_track(meta([], ["ar-orig", "de-orig", "en"], "de")) == ("de-orig", True)
 
 
 def test_falls_back_to_any_track():
