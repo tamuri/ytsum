@@ -130,7 +130,7 @@ GOOD = {"video_type": "explainer", "items": [
 ], "glossary": [
     {"term": "Tokens", "definition": "Small chunks of text the model reads."},
     {"term": "Embeddings", "definition": "Vectors that represent the meaning of tokens."},
-]}
+], "keywords": []}
 
 
 def test_parse_claude_structured():
@@ -337,7 +337,7 @@ def done_stats(err: str) -> tuple[int, int]:
 
 
 def test_cli_default_word_limit_scales_with_transcript(monkeypatch, capsys):
-    long_items = {"video_type": "talk", "glossary": [{"term": "x", "definition": " ".join(["d"] * 20)}],
+    long_items = {"video_type": "talk", "keywords": [], "glossary": [{"term": "x", "definition": " ".join(["d"] * 20)}],
                   "items": [item(5, 60, n) for n in range(6)]}  # 390 words + glossary
     data = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
             "track": {"key": "en", "auto": False, "lang": "en"},
@@ -363,7 +363,7 @@ def test_cli_help_renders(capsys):
 
 
 def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
-    big = {"video_type": "talk", "glossary": [], "items": [item(5, 295, n) for n in range(5)]}  # 1,500 words
+    big = {"video_type": "talk", "keywords": [], "glossary": [], "items": [item(5, 295, n) for n in range(5)]}  # 1,500 words
     data = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
             "track": {"key": "en", "auto": False, "lang": "en"},
             "pieces": [[float(n), " ".join(["w"] * 1000)] for n in range(30)]}  # 30,000 words
@@ -442,7 +442,7 @@ def test_progress_quiet(monkeypatch, capsys):
 
 
 def test_progress_reports_trimming(monkeypatch, capsys):
-    long = {"video_type": "talk", "glossary": [], "items": [item(5, 100, n) for n in range(3)]}
+    long = {"video_type": "talk", "keywords": [], "glossary": [], "items": [item(5, 100, n) for n in range(3)]}
     _stub_run(monkeypatch, DATA, fresh=False)
     monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: long)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
@@ -451,7 +451,7 @@ def test_progress_reports_trimming(monkeypatch, capsys):
 
 
 def test_progress_done_line_singular(monkeypatch, capsys):
-    one = {"video_type": "talk", "items": [GOOD["items"][0]], "glossary": [GOOD["glossary"][0]]}
+    one = {"video_type": "talk", "keywords": [], "items": [GOOD["items"][0]], "glossary": [GOOD["glossary"][0]]}
     _stub_run(monkeypatch, DATA, fresh=False)
     monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: one)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
@@ -465,7 +465,7 @@ def test_progress_done_line_singular(monkeypatch, capsys):
     (95, 1),   # 3 x 100 = 300: 2 items = 200 > 180 -> only the top point is kept
 ])
 def test_trim_only_above_150_percent(monkeypatch, capsys, summary_words, expected_items):
-    long = {"video_type": "talk", "glossary": [], "items": [item(5, summary_words, n) for n in range(3)]}
+    long = {"video_type": "talk", "keywords": [], "glossary": [], "items": [item(5, summary_words, n) for n in range(3)]}
     _stub_run(monkeypatch, DATA, fresh=False)
     calls = []
     monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: calls.append(a) or long)
@@ -552,7 +552,7 @@ def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
     kw_file.parent.mkdir()
     kw_file.write_text('{"machine-learning": 4, "physics": 1}')
     prompts = []
-    answer = dict(GOOD, keywords=["Machine Learning", "transformers"])
+    answer = dict(GOOD, keywords=["machine-learning", "transformers"])  # as call_claude returns them: cleaned
     _stub_run(monkeypatch, DATA, fresh=False)
     monkeypatch.setattr(ytsum, "call_claude", lambda prompt, *a, **k: prompts.append(prompt) or answer)
     assert ytsum.main(["wjZofJX0v4M", "--keywords-file", str(kw_file)]) == 0

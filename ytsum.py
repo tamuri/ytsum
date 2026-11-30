@@ -844,7 +844,7 @@ def summarise(data: dict, blocks: list[tuple[int, str]], vocab: dict[str, int], 
         it["url"] = watch_url(meta["id"], it["start_seconds"])
 
     return {"meta": meta, "video_type": result["video_type"], "items": items, "glossary": glossary,
-            "keywords": _clean_keywords(result.get("keywords"))}
+            "keywords": result["keywords"]}
 
 
 def write_output(summary: dict, directory: Path | None) -> None:
