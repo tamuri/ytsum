@@ -22,6 +22,10 @@ video_type: "Explainer / lecture"
 tags:
   - youtube
   - summary
+  - transformers
+  - large-language-model
+  - word-embedding
+  - deep-learning
 ---
 
 # [Transformers, the tech behind LLMs | Deep Learning Chapter 5](https://youtu.be/wjZofJX0v4M)
@@ -35,6 +39,14 @@ tags:
 The output is Markdown with [Obsidian properties](https://help.obsidian.md/properties)
 (YAML front matter). The keys match Obsidian Web Clipper's, so the notes sit alongside
 clipped pages in a vault.
+
+The `tags` include 3–6 **topic keywords**. ytsum keeps every keyword it has used, with
+a count, in `~/.local/share/ytsum/keywords.json` (or `--keywords-file`). The most-used
+ones are offered to Claude for reuse, and a new keyword is only created when none fits,
+so related videos end up with the same tags. Keywords are lowercase and hyphenated,
+and never contain `/` (which Obsidian would read as a nested tag). Point
+`--keywords-file` into your vault to keep the list with your notes, or edit the file to
+merge or remove keywords.
 
 After the list comes a **Glossary** of up to five technical terms used in the summary,
 each defined in one sentence. It is left out when nothing needs explaining, and its
@@ -56,7 +68,8 @@ ln -s "$PWD/ytsum.py" ~/.local/bin/ytsum
 
 ```
 ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE]
-          [--model MODEL] [--format text|md|json] [--transcript-only] [--no-cache] [-q] [-v]
+          [--model MODEL] [--format text|md|json] [--transcript-only] [--no-cache]
+          [--keywords-file FILE] [-q] [-v]
 ```
 
 | Option | Default | Notes |
@@ -70,6 +83,7 @@ ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE
 | `--format` | `md` | `md` (Markdown + front matter), `text` (terminal layout), `json` (scripting) |
 | `--transcript-only` | | Print the cleaned, timestamped transcript (no `claude` call) |
 | `--no-cache` | | Transcripts are cached in `${XDG_CACHE_HOME:-~/.cache}/ytsum/` |
+| `--keywords-file` | `~/.local/share/ytsum/keywords.json` | Keywords used so far (with counts), offered for reuse and updated after each successful run |
 | `-q, --quiet` | | Hide the progress lines (`Step 1/3 - Fetching video information`, …) that are written to stderr; errors still show |
 
 Exit codes: 1 usage, 2 missing dependency, 3 no transcript, 4 bad model output, 5 download failed.

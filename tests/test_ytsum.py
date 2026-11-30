@@ -13,8 +13,9 @@ FIX = Path(__file__).parent / "fixtures"
 
 @pytest.fixture(autouse=True)
 def isolated_cache(tmp_path, monkeypatch):
-    """Never read or write the real transcript cache."""
+    """Never read or write the real transcript cache or keyword vocabulary."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
 
 
 # --- URL parsing -----------------------------------------------------------
@@ -504,3 +505,113 @@ def test_shortened_result_still_over_150_percent_is_trimmed(monkeypatch, capsys)
     assert ytsum.main(["wjZofJX0v4M", "--format", "json"]) == 0
     j = json.loads(capsys.readouterr().out)
     assert j["word_count"] == 100 and len(j["items"]) == 1  # 2 items = 200 > 180, so 1 is kept
+
+
+# --- keywords ----------------------------------------------------------------
+
+@pytest.mark.parametrize("raw,expected", [
+    ("Machine Learning", "machine-learning"),
+    ("#Deep_Learning", "deep-learning"),
+    ("  large  language   models ", "large-language-models"),
+    ("C++ / Rust", "c-rust"),
+    ("physics/quantum", "physics-quantum"),   # no accidental nested tags
+    ("münchen", "münchen"),
+    ("GPT-3", "gpt-3"),
+    ("2024", None),          # Obsidian tags need a non-digit
+    ("youtube", None),       # already a fixed tag
+    ("Summary", None),
+    ("!!!", None),
+])
+def test_normalise_keyword(raw, expected):
+    assert ytsum.normalise_keyword(raw) == expected
+
+
+def test_clean_keywords_dedupes_and_caps():
+    raw = ["AI", "ai", "Machine learning", "machine-learning", 7, "", "youtube", "a", "b", "c", "d", "e"]
+    assert ytsum._clean_keywords(raw) == ["ai", "machine-learning", "a", "b", "c", "d"]
+    assert ytsum._clean_keywords(None) == []
+
+
+def test_parse_claude_includes_keywords():
+    out = ytsum.parse_claude_output(envelope(dict(GOOD, keywords=["Transformers", "deep learning"])), 8)
+    assert out["keywords"] == ["transformers", "deep-learning"]
+    assert ytsum.parse_claude_output(envelope(GOOD), 8)["keywords"] == []
+
+
+def test_keyword_store_roundtrip(tmp_path):
+    path = tmp_path / "sub" / "keywords.json"
+    assert ytsum.load_keywords(path) == {}
+    assert ytsum.save_keywords(path, {}, ["ai", "physics"]) == ["ai", "physics"]
+    vocab = ytsum.load_keywords(path)
+    assert vocab == {"ai": 1, "physics": 1}
+    assert ytsum.save_keywords(path, vocab, ["ai", "chemistry"]) == ["chemistry"]
+    assert ytsum.load_keywords(path) == {"ai": 2, "chemistry": 1, "physics": 1}
+    assert not list(path.parent.glob("*.tmp"))
+
+
+def test_load_keywords_tolerates_bad_files(tmp_path):
+    p = tmp_path / "k.json"
+    p.write_text("not json")
+    assert ytsum.load_keywords(p) == {}
+    p.write_text('["a", "b"]')
+    assert ytsum.load_keywords(p) == {}
+    p.write_text('{"Machine Learning": 2, "machine-learning": 1, "bad": "x", "2024": 3}')
+    assert ytsum.load_keywords(p) == {"machine-learning": 3}
+
+
+def test_vocab_for_prompt_keeps_most_used(monkeypatch):
+    monkeypatch.setattr(ytsum, "MAX_VOCAB_IN_PROMPT", 2)
+    assert ytsum.vocab_for_prompt({"rare": 1, "common": 9, "middle": 5}) == ["common", "middle"]
+
+
+def test_build_prompt_lists_known_keywords():
+    blocks = [(0, "hello")]
+    p = ytsum.build_prompt(DATA, blocks, max_items=3, word_budget=100, out_lang="British English",
+                           focus=None, known_keywords=["ai", "physics"])
+    assert "Existing keywords (reuse where they fit): ai, physics" in p
+    p = ytsum.build_prompt(DATA, blocks, max_items=3, word_budget=100, out_lang="British English", focus=None)
+    assert "Existing keywords: none yet" in p
+
+
+def test_frontmatter_tags_include_keywords():
+    fm = ytsum.render_frontmatter(META, "", "2026-11-30", ["machine-learning", "true", "3d-printing", "münchen"])
+    assert fm.endswith('tags:\n  - youtube\n  - summary\n  - machine-learning\n  - "true"\n'
+                       '  - "3d-printing"\n  - münchen\n---')
+
+
+def test_text_and_json_show_keywords():
+    items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
+    assert "\nKeywords: ai, physics\n" in ytsum.render_text(META, items, False, (), ["ai", "physics"])
+    assert json.loads(ytsum.render_json(META, "", items, (), ["ai"]))["keywords"] == ["ai"]
+
+
+def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
+    kw_file = tmp_path / "vault" / "keywords.json"
+    kw_file.parent.mkdir()
+    kw_file.write_text('{"machine-learning": 4, "physics": 1}')
+    prompts = []
+    answer = dict(GOOD, keywords=["Machine Learning", "transformers"])
+    _stub_run(monkeypatch, DATA, fresh=False)
+    monkeypatch.setattr(ytsum, "call_claude", lambda prompt, *a, **k: prompts.append(prompt) or answer)
+    assert ytsum.main(["wjZofJX0v4M", "--keywords-file", str(kw_file)]) == 0
+    out, err = capsys.readouterr()
+    assert "Existing keywords (reuse where they fit): machine-learning, physics" in prompts[0]
+    assert "tags:\n  - youtube\n  - summary\n  - machine-learning\n  - transformers\n---" in out
+    assert "  Keywords: reused machine-learning; new transformers" in err
+    assert json.loads(kw_file.read_text()) == {"machine-learning": 5, "physics": 1, "transformers": 1}
+
+
+def test_cli_default_keywords_file_location(monkeypatch, tmp_path):
+    _stub_run(monkeypatch, DATA, fresh=False)
+    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: dict(GOOD, keywords=["ai"]))
+    assert ytsum.main(["wjZofJX0v4M", "-q"]) == 0
+    assert json.loads((tmp_path / "data" / "ytsum" / "keywords.json").read_text()) == {"ai": 1}
+
+
+def test_cli_failed_run_does_not_record_keywords(monkeypatch, tmp_path):
+    _stub_run(monkeypatch, DATA, fresh=False)
+    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: dict(GOOD, keywords=["ai"]))
+    bad_dir = tmp_path / "file"
+    bad_dir.write_text("not a directory")
+    assert ytsum.main(["wjZofJX0v4M", "-q", "--dir", str(bad_dir)]) == ytsum.EXIT_USAGE
+    assert not (tmp_path / "data" / "ytsum" / "keywords.json").exists()

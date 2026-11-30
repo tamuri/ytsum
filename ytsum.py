@@ -35,7 +35,6 @@ MIN_WORDS = 120
 # asked to shorten it, and the result is then trimmed to 150% if it is still too long.
 SHORTEN_THRESHOLD = 1.5
 DEFAULT_MODEL = "sonnet"
-DEFAULT_MODEL = "sonnet"
 
 EXIT_USAGE = 1
 EXIT_MISSING_DEP = 2
@@ -313,6 +312,73 @@ def _last_line(s: str) -> str:
 
 
 # --------------------------------------------------------------------------
+# Keyword vocabulary (persistent, so tags stay consistent across notes)
+# --------------------------------------------------------------------------
+
+MIN_KEYWORDS, MAX_KEYWORDS = 3, 6
+MAX_VOCAB_IN_PROMPT = 400       # most-used keywords offered to claude for reuse
+FIXED_TAGS = ("youtube", "summary")
+
+
+def default_keywords_file() -> Path:
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "ytsum" / "keywords.json"
+
+
+def normalise_keyword(kw: str) -> str | None:
+    """Turn free text into a valid Obsidian tag: lowercase, hyphenated, letters/digits/'-' only.
+
+    '/' is replaced too: in Obsidian it would create a nested tag.
+
+    Returns None if nothing usable is left (Obsidian tags must contain a non-digit).
+    """
+    kw = kw.strip().lstrip("#").lower()
+    kw = re.sub(r"[\s_/]+", "-", kw)
+    kw = re.sub(r"[^\w-]", "", kw)           # \w keeps accented letters, which Obsidian allows
+    kw = re.sub(r"-{2,}", "-", kw).strip("-")
+    if not kw or kw.isdigit() or kw in FIXED_TAGS:
+        return None
+    return kw
+
+
+def load_keywords(path: Path) -> dict[str, int]:
+    """Return {keyword: times used}; an unreadable or missing file is an empty vocabulary."""
+    try:
+        raw = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, json.JSONDecodeError) as e:
+        log(f"ignoring unreadable keywords file {path}: {e}")
+        return {}
+    vocab: dict[str, int] = {}
+    for k, v in (raw.items() if isinstance(raw, dict) else []):
+        if (kw := normalise_keyword(str(k))) and isinstance(v, int):
+            vocab[kw] = vocab.get(kw, 0) + v
+    return vocab
+
+
+def save_keywords(path: Path, vocab: dict[str, int], used: list[str]) -> list[str]:
+    """Add `used` to the vocabulary and write it atomically. Returns the keywords that were new."""
+    new = [k for k in used if k not in vocab]
+    updated = dict(vocab)
+    for k in used:
+        updated[k] = updated.get(k, 0) + 1
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(dict(sorted(updated.items())), indent=1, ensure_ascii=False) + "\n")
+        os.replace(tmp, path)
+    except OSError as e:
+        PROGRESS.note(f"Could not update keywords file {path}: {e.strerror}")
+    return new
+
+
+def vocab_for_prompt(vocab: dict[str, int]) -> list[str]:
+    top = sorted(vocab.items(), key=lambda kv: (-kv[1], kv[0]))[:MAX_VOCAB_IN_PROMPT]
+    return sorted(k for k, _ in top)
+
+
+# --------------------------------------------------------------------------
 # Summarisation via `claude`
 # --------------------------------------------------------------------------
 
@@ -349,6 +415,15 @@ definition of one clear sentence, in plain language and in the sense used in \
 this video. Choose the terms a non-specialist is least likely to know; do not \
 define everyday words. Leave the glossary empty if nothing needs explaining \
 (e.g. for a non-technical video).
+
+Keywords: give 3-6 keywords for the video's topics, used as tags to find and \
+group notes. Make them specific subjects (e.g. "transformers", \
+"machine-learning", "german-politics"), not generic words ("video", "youtube", \
+"summary", "interesting") or the video type. Write them in English, lowercase, \
+with hyphens instead of spaces, as singular nouns unless the plural is the \
+usual name. If a list of existing keywords is given, reuse those that fit, \
+spelled exactly as listed; create a new keyword only when no existing one \
+covers the topic.
 
 Writing style: write clear, complete, well-formed sentences in British English \
 (British spelling and usage, e.g. "summarise", "colour", "programme"). Prefer a \
@@ -410,14 +485,21 @@ def output_schema(max_items: int) -> dict:
                     "additionalProperties": False,
                 },
             },
+            "keywords": {
+                "type": "array",
+                "minItems": MIN_KEYWORDS,
+                "maxItems": MAX_KEYWORDS,
+                "items": {"type": "string"},
+            },
         },
-        "required": ["video_type", "items", "glossary"],
+        "required": ["video_type", "items", "glossary", "keywords"],
         "additionalProperties": False,
     }
 
 
 def build_prompt(data: dict, blocks: list[tuple[int, str]], *, max_items: int,
-                 word_budget: int, out_lang: str, focus: str | None) -> str:
+                 word_budget: int, out_lang: str, focus: str | None,
+                 known_keywords: list[str] = ()) -> str:
     meta, track = data["meta"], data["track"]
     lines = [
         f"Title: {meta['title']}",
@@ -435,6 +517,10 @@ def build_prompt(data: dict, blocks: list[tuple[int, str]], *, max_items: int,
     if meta.get("chapters"):
         lines.append("Chapters (from the uploader):")
         lines += [f"  [t={c['start']}] {c['title']}" for c in meta["chapters"]]
+    if known_keywords:
+        lines.append("Existing keywords (reuse where they fit): " + ", ".join(known_keywords))
+    else:
+        lines.append("Existing keywords: none yet")
     lines += ["", "<transcript>", format_transcript(blocks), "</transcript>"]
     return "\n".join(lines)
 
@@ -477,7 +563,16 @@ def parse_claude_output(stdout: str, max_items: int) -> dict:
                 and g["term"].strip() and g["definition"].strip():
             glossary.append({"term": g["term"].strip(), "definition": g["definition"].strip()})
     return {"video_type": str(out.get("video_type") or ""), "items": items,
-            "glossary": glossary[:MAX_GLOSSARY]}
+            "glossary": glossary[:MAX_GLOSSARY], "keywords": _clean_keywords(out.get("keywords"))}
+
+
+def _clean_keywords(raw) -> list[str]:
+    """Normalise and de-duplicate keywords; malformed entries are skipped, not fatal."""
+    seen: list[str] = []
+    for k in (raw if isinstance(raw, list) else []):
+        if isinstance(k, str) and (kw := normalise_keyword(k)) and kw not in seen:
+            seen.append(kw)
+    return seen[:MAX_KEYWORDS]
 
 
 def call_claude(prompt: str, system: str, model: str, max_items: int, attempts: int = 2) -> dict:
@@ -576,7 +671,8 @@ def snap_timestamp(t: int, block_starts: list[int], duration: float | None) -> i
 # --------------------------------------------------------------------------
 
 
-def render_text(meta: dict, items: list[dict], color: bool, glossary: list[dict] = ()) -> str:
+def render_text(meta: dict, items: list[dict], color: bool, glossary: list[dict] = (),
+                keywords: list[str] = ()) -> str:
     bold = (lambda s: f"\033[1m{s}\033[0m") if color else (lambda s: s)
     dim = (lambda s: f"\033[2m{s}\033[0m") if color else (lambda s: s)
     width = min(shutil.get_terminal_size((88, 24)).columns, 88)
@@ -585,7 +681,10 @@ def render_text(meta: dict, items: list[dict], color: bool, glossary: list[dict]
         header += f" — {meta['channel']}"
     if meta.get("duration"):
         header += f" ({fmt_time(meta['duration'])})"
-    out = [bold(header), ""]
+    out = [bold(header)]
+    if keywords:
+        out.append(dim("Keywords: " + ", ".join(keywords)))
+    out.append("")
     for n, it in enumerate(items, 1):
         prefix = f"{n}. "
         indent = " " * len(prefix)
@@ -620,7 +719,17 @@ def _iso_date(yyyymmdd: str | None) -> str | None:
     return None
 
 
-def render_frontmatter(meta: dict, video_type: str, created: str) -> str:
+_YAML_SPECIAL = {"true", "false", "yes", "no", "on", "off", "null", "y", "n", "~"}
+
+
+def _yaml_tag(tag: str) -> str:
+    """Plain scalar like Obsidian writes, quoted only when YAML would read it as non-text."""
+    if re.fullmatch(r"[^\W\d][\w-]*", tag) and tag not in _YAML_SPECIAL:
+        return tag
+    return _yaml_str(tag)
+
+
+def render_frontmatter(meta: dict, video_type: str, created: str, keywords: list[str] = ()) -> str:
     """Obsidian properties, using the same keys as Obsidian Web Clipper where possible."""
     lines = [
         "---",
@@ -636,18 +745,20 @@ def render_frontmatter(meta: dict, video_type: str, created: str) -> str:
         lines.append(f"duration: {_yaml_str(fmt_time(meta['duration']))}")
     if video_type:
         lines.append(f"video_type: {_yaml_str(video_type)}")
-    lines += ["tags:", "  - youtube", "  - summary", "---"]
+    lines.append("tags:")
+    lines += [f"  - {_yaml_tag(t)}" for t in (*FIXED_TAGS, *keywords)]
+    lines.append("---")
     return "\n".join(lines)
 
 
 def render_md(meta: dict, video_type: str, items: list[dict], created: str,
-              glossary: list[dict] = ()) -> str:
+              glossary: list[dict] = (), keywords: list[str] = ()) -> str:
     header = f"# [{_md_escape(meta['title'])}]({watch_url(meta['id'])})"
     byline = " · ".join(filter(None, [
         meta.get("channel") and _md_escape(meta["channel"]),
         meta.get("duration") and fmt_time(meta["duration"]),
     ]))
-    out = [render_frontmatter(meta, video_type, created), "", header, ""]
+    out = [render_frontmatter(meta, video_type, created, keywords), "", header, ""]
     if byline:
         out += [byline, ""]
     for n, it in enumerate(items, 1):
@@ -663,10 +774,12 @@ def render_md(meta: dict, video_type: str, items: list[dict], created: str,
     return "\n".join(out).rstrip() + "\n"
 
 
-def render_json(meta: dict, video_type: str, items: list[dict], glossary: list[dict] = ()) -> str:
+def render_json(meta: dict, video_type: str, items: list[dict], glossary: list[dict] = (),
+                keywords: list[str] = ()) -> str:
     return json.dumps({
         "video": {k: meta.get(k) for k in ("id", "title", "channel", "duration")} | {"url": watch_url(meta["id"])},
         "video_type": video_type,
+        "keywords": list(keywords),
         "word_count": count_words(items, glossary),
         "items": items,
         "glossary": list(glossary),
@@ -748,6 +861,10 @@ def build_parser() -> argparse.ArgumentParser:
                         "prints the saved path")
     p.add_argument("--transcript-only", action="store_true", help="print the cleaned transcript and exit")
     p.add_argument("--no-cache", action="store_true", help="ignore and overwrite any cached transcript")
+    p.add_argument("--keywords-file", type=Path, metavar="FILE",
+                   help="JSON file of keywords used so far, offered to claude for reuse and updated after "
+                        "each run (default: $XDG_DATA_HOME/ytsum/keywords.json, i.e. "
+                        "~/.local/share/ytsum/keywords.json)")
     p.add_argument("-q", "--quiet", action="store_true", help="don't show progress on stderr (errors still show)")
     p.add_argument("-v", "--verbose", action="store_true", help="log commands and decisions to stderr")
     return p
@@ -802,13 +919,17 @@ def main(argv: list[str] | None = None) -> int:
         out_lang = LANG_NAMES.get(args.lang, args.lang)
         # Aim below the hard limit so the model rarely overshoots.
         budget = max(int(args.max_words * 0.85), 10)
+        keywords_file = (args.keywords_file or default_keywords_file()).expanduser()
+        vocab = load_keywords(keywords_file)
+        log(f"keyword vocabulary: {len(vocab)} keywords from {keywords_file}")
         prompt = build_prompt(data, blocks, max_items=args.max_items, word_budget=budget,
-                              out_lang=out_lang, focus=args.focus)
+                              out_lang=out_lang, focus=args.focus, known_keywords=vocab_for_prompt(vocab))
         log(f"transcript: {len(blocks)} blocks, ~{len(prompt.split())} words; calling claude ({args.model})")
         PROGRESS.step(f"Summarising with claude ({args.model}): {transcript_words:,} transcript words, "
                       f"limit {args.max_words} words")
         result = call_claude(prompt, SYSTEM_PROMPT, args.model, args.max_items)
         items, glossary = result["items"], result["glossary"]
+        keywords = _clean_keywords(result.get("keywords"))  # first answer only; shortening must not change topics
 
         total = count_words(items, glossary)
         allowed = int(args.max_words * SHORTEN_THRESHOLD)
@@ -837,12 +958,12 @@ def main(argv: list[str] | None = None) -> int:
 
         meta = data["meta"]
         if args.format == "json":
-            content = render_json(meta, result["video_type"], items, glossary)
+            content = render_json(meta, result["video_type"], items, glossary, keywords)
         elif args.format == "md":
-            content = render_md(meta, result["video_type"], items, date.today().isoformat(), glossary)
+            content = render_md(meta, result["video_type"], items, date.today().isoformat(), glossary, keywords)
         else:
             color = not args.dir and sys.stdout.isatty() and not os.environ.get("NO_COLOR")
-            content = render_text(meta, items, color, glossary)
+            content = render_text(meta, items, color, glossary, keywords)
 
         if args.dir:
             path = save_output(content, args.dir.expanduser(), safe_filename(meta["title"], video_id),
@@ -850,6 +971,16 @@ def main(argv: list[str] | None = None) -> int:
             print(path)
         else:
             sys.stdout.write(content)
+
+        # Record keywords only once the output exists, so failed runs don't grow the vocabulary.
+        if keywords:
+            new = save_keywords(keywords_file, vocab, keywords)
+            reused = [k for k in keywords if k not in new]
+            PROGRESS.note("Keywords: " + "; ".join(filter(None, [
+                reused and "reused " + ", ".join(reused),
+                new and "new " + ", ".join(new),
+            ])))
+
         def plural(n: int, word: str) -> str:
             return f"{n} {word}" + ("" if n == 1 else "s")
         PROGRESS.note(f"Done: {plural(len(items), 'point')}, {plural(count_words(items, glossary), 'word')}, "
