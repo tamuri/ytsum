@@ -211,25 +211,11 @@ def cache_file_for(video_id: str, lang: str) -> Path:
     return cache_dir() / f"{video_id}.{lang}.json"
 
 
-def load_cached_transcript(video_id: str, lang: str) -> dict | None:
-    cache_file = cache_file_for(video_id, lang)
-    if not cache_file.exists():
-        return None
-    try:
-        data = json.loads(cache_file.read_text())
-        say(f"using cached transcript {cache_file}", debug=True)
-        return data
-    except (OSError, json.JSONDecodeError):
-        say("cache unreadable, refetching", debug=True)
-        return None
-
-
 def fetch_transcript(video_id: str, lang: str) -> dict:
-    """Download metadata and captions and cache the result.
+    """Download metadata and captions.
 
     Returns {"meta": {...}, "track": {...}, "pieces": [[t, text], ...]}.
     """
-    cache_file = cache_file_for(video_id, lang)
     url = f"https://www.youtube.com/watch?v={video_id}"
     with tempfile.TemporaryDirectory(prefix="ytsum-") as tmp:
         tmpdir = Path(tmp)
@@ -278,17 +264,11 @@ def fetch_transcript(video_id: str, lang: str) -> dict:
     if not pieces:
         raise YtsumError("caption track was empty", EXIT_NO_TRANSCRIPT)
 
-    result = {
+    return {
         "meta": meta,
         "track": {"key": key, "auto": is_auto, "lang": key.removesuffix("-orig").split("-")[0]},
         "pieces": [[t, text] for t, text in pieces],
     }
-    try:
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
-        cache_file.write_text(json.dumps(result))
-    except OSError as e:
-        say(f"could not write cache: {e}", debug=True)
-    return result
 
 
 def _last_line(s: str) -> str:
@@ -776,12 +756,26 @@ def check_args(args: argparse.Namespace) -> None:
 
 
 def get_transcript(video_id: str, lang: str, use_cache: bool) -> tuple[dict, list[tuple[int, str]]]:
-    """The video's data (from the cache when allowed) and its transcript as timestamped blocks."""
-    data = load_cached_transcript(video_id, lang) if use_cache else None
-    if data:
-        say("Loading cached transcript…")
-    else:
+    """The video's data and its transcript as timestamped blocks.
+
+    Reads the cache when use_cache is set; anything downloaded is (re)written to the cache.
+    """
+    cache_file = cache_file_for(video_id, lang)
+    data = None
+    if use_cache and cache_file.exists():
+        try:
+            data = json.loads(cache_file.read_text())
+            say("Loading cached transcript…")
+            say(f"using cached transcript {cache_file}", debug=True)
+        except (OSError, json.JSONDecodeError):
+            say("cache unreadable, refetching", debug=True)
+    if data is None:
         data = fetch_transcript(video_id, lang)
+        try:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(json.dumps(data))
+        except OSError as e:
+            say(f"could not write cache: {e}", debug=True)
     return data, make_blocks([(t, s) for t, s in data["pieces"]])
 
 

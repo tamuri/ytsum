@@ -375,7 +375,9 @@ def _stub_run(monkeypatch, data, fresh: bool):
             return data
         monkeypatch.setattr(ytsum, "fetch_transcript", fake_fetch)
     else:
-        monkeypatch.setattr(ytsum, "load_cached_transcript", lambda *a: data)
+        cache = ytsum.cache_file_for("wjZofJX0v4M", "en")
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(data))
         monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: pytest.fail("should use cache"))
 
 
@@ -417,6 +419,19 @@ def test_progress_verbose_adds_debug_lines(monkeypatch, capsys):
     assert "word limit: 120" not in capsys.readouterr().err
     assert ytsum.main(["wjZofJX0v4M", "-v"]) == 0
     assert "word limit: 120" in capsys.readouterr().err
+
+
+def test_transcript_cache(monkeypatch, capsys):
+    fetches = []
+    monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a: fetches.append(a) or DATA)
+    assert ytsum.get_transcript("wjZofJX0v4M", "en", use_cache=True)[0] == DATA   # downloads and caches
+    assert ytsum.get_transcript("wjZofJX0v4M", "en", use_cache=True)[0] == DATA   # read from the cache
+    assert len(fetches) == 1
+    ytsum.get_transcript("wjZofJX0v4M", "en", use_cache=False)                    # --no-cache downloads again
+    assert len(fetches) == 2
+    ytsum.cache_file_for("wjZofJX0v4M", "en").write_text("not json")
+    ytsum.get_transcript("wjZofJX0v4M", "en", use_cache=True)                     # unreadable cache is refetched
+    assert len(fetches) == 3
 
 
 def test_progress_quiet(monkeypatch, capsys):
