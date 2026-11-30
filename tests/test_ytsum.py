@@ -224,6 +224,58 @@ def test_render_json():
     assert j["word_count"] == 6 and j["items"][0]["start_seconds"] == 372
 
 
+# --- saving to a directory ---------------------------------------------------
+
+@pytest.mark.parametrize("title,expected", [
+    ("Transformers, the tech behind LLMs | Deep Learning Chapter 5",
+     "Transformers, the tech behind LLMs Deep Learning Chapter 5"),
+    ('What is AI? A/B "testing": <part 1> #shorts [4K] ^*\\', "What is AI AB testing part 1 shorts 4K"),
+    ("  ...hidden.  ", "hidden"),
+    ("tab\tand\nnewline", "tab and newline"),
+    ("Café – naïve ünïcode 日本語", "Café – naïve ünïcode 日本語"),
+    ("???", "VIDEOID1234"),
+])
+def test_safe_filename(title, expected):
+    assert ytsum.safe_filename(title, "VIDEOID1234") == expected
+
+
+def test_safe_filename_truncates_on_utf8_boundary():
+    name = ytsum.safe_filename("日本語" * 100, "x")
+    assert len(name.encode("utf-8")) <= ytsum.MAX_NAME_BYTES
+    name.encode("utf-8").decode("utf-8")  # still valid
+
+
+def test_save_output_never_overwrites(tmp_path):
+    d = tmp_path / "new" / "sub"
+    p1 = ytsum.save_output("one", d, "My Video", ".md")
+    p2 = ytsum.save_output("two", d, "My Video", ".md")
+    p3 = ytsum.save_output("three", d, "My Video", ".md")
+    assert [p.name for p in (p1, p2, p3)] == ["My Video.md", "My Video (2).md", "My Video (3).md"]
+    assert p1.read_text() == "one" and p3.read_text() == "three"
+
+
+def test_cli_dir_saves_file(tmp_path, monkeypatch, capsys):
+    data = {"meta": dict(META, upload_date="20240401", language="en", chapters=[],
+                         title="A: B | C?"),
+            "track": {"key": "en", "auto": False, "lang": "en"},
+            "pieces": [[0.0, "hello."], [30.0, "world."]]}
+    monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
+    monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
+    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: GOOD)
+    for fmt, ext in [("md", ".md"), ("text", ".txt"), ("json", ".json")]:
+        assert ytsum.main(["wjZofJX0v4M", "--dir", str(tmp_path), "--format", fmt]) == 0
+        saved = tmp_path / f"A B C{ext}"
+        assert capsys.readouterr().out.strip() == str(saved)
+        assert saved.exists()
+    assert (tmp_path / "A B C.md").read_text().startswith("---\n")
+    assert "\033[" not in (tmp_path / "A B C.txt").read_text()
+    json.loads((tmp_path / "A B C.json").read_text())
+
+
+def test_cli_dir_with_transcript_only_is_usage_error():
+    assert ytsum.main(["wjZofJX0v4M", "--dir", "x", "--transcript-only"]) == ytsum.EXIT_USAGE
+
+
 # --- CLI ---------------------------------------------------------------------
 
 def test_cli_bad_url_exit_code(capsys):

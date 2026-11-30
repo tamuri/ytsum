@@ -547,6 +547,47 @@ def render_json(meta: dict, video_type: str, items: list[dict]) -> str:
 
 
 # --------------------------------------------------------------------------
+# Saving to a directory
+# --------------------------------------------------------------------------
+
+FORMAT_EXT = {"md": ".md", "text": ".txt", "json": ".json"}
+
+# Invalid on Windows/exFAT/SMB (and ':' on macOS Finder), plus '#^[]' which break Obsidian links.
+_BAD_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*#^\[\]\x00-\x1f\x7f]')
+MAX_NAME_BYTES = 200  # leaves room for " (n)" and the extension within the 255-byte limit
+
+
+def safe_filename(title: str, fallback: str) -> str:
+    """Make a title safe to use as a filename, keeping spaces."""
+    name = re.sub(r"\s+", " ", title)  # tabs/newlines become spaces, runs collapse
+    name = _BAD_FILENAME_CHARS.sub("", name)
+    name = re.sub(r" {2,}", " ", name).strip(" .")  # no leading dot (hidden) or trailing dot/space
+    encoded = name.encode("utf-8")
+    if len(encoded) > MAX_NAME_BYTES:
+        name = encoded[:MAX_NAME_BYTES].decode("utf-8", errors="ignore").rstrip(" .")
+    return name or fallback
+
+
+def save_output(content: str, directory: Path, stem: str, ext: str) -> Path:
+    """Write content to directory/stem.ext without overwriting; adds ' (2)', ' (3)', ... if taken."""
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise YtsumError(f"cannot create directory {directory}: {e.strerror}", EXIT_USAGE) from None
+    n = 1
+    while True:
+        path = directory / (f"{stem}{ext}" if n == 1 else f"{stem} ({n}){ext}")
+        try:
+            with open(path, "x", encoding="utf-8") as f:
+                f.write(content)
+            return path
+        except FileExistsError:
+            n += 1
+        except OSError as e:
+            raise YtsumError(f"cannot write {path}: {e.strerror}", EXIT_USAGE) from None
+
+
+# --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
 
@@ -572,6 +613,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--model", default=DEFAULT_MODEL, help=f"model passed to claude (default {DEFAULT_MODEL})")
     p.add_argument("--format", choices=["md", "text", "json"], default="md",
                    help="output format: md (Markdown with Obsidian front matter, default), text, json")
+    p.add_argument("--dir", type=Path, metavar="DIR",
+                   help="save to DIR/<video title>.md|.txt|.json (by --format) instead of printing; "
+                        "prints the saved path")
     p.add_argument("--transcript-only", action="store_true", help="print the cleaned transcript and exit")
     p.add_argument("--no-cache", action="store_true", help="ignore and overwrite any cached transcript")
     p.add_argument("-v", "--verbose", action="store_true", help="log commands and decisions to stderr")
@@ -600,6 +644,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.max_words > HARD_MAX_WORDS:
             print(f"ytsum: --max-words capped at {HARD_MAX_WORDS}", file=sys.stderr)
             args.max_words = HARD_MAX_WORDS
+        if args.dir and args.transcript_only:
+            raise YtsumError("--dir cannot be combined with --transcript-only", EXIT_USAGE)
 
         video_id = parse_video_id(args.url)
         require("yt-dlp", *([] if args.transcript_only else ["claude"]))
@@ -641,12 +687,19 @@ def main(argv: list[str] | None = None) -> int:
 
         meta = data["meta"]
         if args.format == "json":
-            sys.stdout.write(render_json(meta, result["video_type"], items))
+            content = render_json(meta, result["video_type"], items)
         elif args.format == "md":
-            sys.stdout.write(render_md(meta, result["video_type"], items, date.today().isoformat()))
+            content = render_md(meta, result["video_type"], items, date.today().isoformat())
         else:
-            color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
-            sys.stdout.write(render_text(meta, items, color))
+            color = not args.dir and sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+            content = render_text(meta, items, color)
+
+        if args.dir:
+            path = save_output(content, args.dir.expanduser(), safe_filename(meta["title"], video_id),
+                               FORMAT_EXT[args.format])
+            print(path)
+        else:
+            sys.stdout.write(content)
         return 0
     except YtsumError as e:
         print(f"ytsum: {e}", file=sys.stderr)

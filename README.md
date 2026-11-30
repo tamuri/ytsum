@@ -5,7 +5,8 @@ importance, each with a title, a short explanation and a timestamped link. The t
 always 500 words or fewer.
 
 ```
-$ ytsum https://www.youtube.com/watch?v=wjZofJX0v4M > "Transformers.md"
+$ ytsum --dir ~/Vault/YouTube https://www.youtube.com/watch?v=wjZofJX0v4M
+/Users/me/Vault/YouTube/Transformers, the tech behind LLMs Deep Learning Chapter 5.md
 ```
 
 ```markdown
@@ -49,7 +50,7 @@ ln -s "$PWD/ytsum.py" ~/.local/bin/ytsum
 ## Usage
 
 ```
-ytsum URL [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE]
+ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE]
           [--model MODEL] [--format text|md|json] [--transcript-only] [--no-cache] [-v]
 ```
 
@@ -60,6 +61,7 @@ ytsum URL [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE]
 | `--focus` | — | Replace the automatic "what matters here" guess, e.g. `--focus "commands used"` |
 | `--lang` | `en` | Preferred caption language *and* output language; foreign-language videos are translated |
 | `--model` | `sonnet` | Passed to `claude --model` |
+| `--dir` | — | Save to `DIR/<video title>.md` (`.txt`/`.json` by `--format`) instead of printing; prints the path. Characters that are invalid in filenames or break Obsidian links (`/\:*?"<>\|#^[]`) are removed, spaces are kept, and an existing file is never overwritten (`Title (2).md` instead) |
 | `--format` | `md` | `md` (Markdown + front matter), `text` (terminal layout), `json` (scripting) |
 | `--transcript-only` | | Print the cleaned, timestamped transcript (no `claude` call) |
 | `--no-cache` | | Transcripts are cached in `${XDG_CACHE_HOME:-~/.cache}/ytsum/` |
