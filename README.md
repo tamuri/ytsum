@@ -83,8 +83,10 @@ Exit codes: 1 usage, 2 missing dependency, 3 no transcript, 4 bad model output, 
 3. Downloads the track as json3, merges it into ~20–35 s blocks tagged `[t=SECONDS]`.
 4. `claude -p --json-schema … --tools ""` returns ranked items with `start_seconds`.
    It runs with no tools, in an empty directory, and the transcript is treated as untrusted data.
-5. The script enforces the word limit (asks Claude to shorten once, then drops
-   lowest-ranked items), snaps timestamps to real block starts, and builds the links.
+5. The script checks the length. Claude aims for 85% of the word limit, and anything up
+   to 150% of the limit is accepted as is. Only a longer summary is sent back to Claude to
+   shorten, and if it is still over 150% the lowest-ranked items are dropped. Finally the
+   script snaps timestamps to real block starts and builds the links.
 
 ## Tests
 

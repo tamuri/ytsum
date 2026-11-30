@@ -31,6 +31,10 @@ from urllib.parse import parse_qs, urlparse
 MAX_DEFAULT_WORDS = 750
 WORDS_FRACTION = 0.10
 MIN_WORDS = 120
+# A summary of up to 150% of the word limit is accepted as is. Only above that is claude
+# asked to shorten it, and the result is then trimmed to 150% if it is still too long.
+SHORTEN_THRESHOLD = 1.5
+DEFAULT_MODEL = "sonnet"
 DEFAULT_MODEL = "sonnet"
 
 EXIT_USAGE = 1
@@ -732,7 +736,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-words", type=int, default=None,
                    help=f"total word limit for the summary including the glossary (default: "
                         f"{WORDS_FRACTION:.0%}% of the transcript's words, at least {MIN_WORDS}; "  # %% for argparse
-                        f"at most {MAX_DEFAULT_WORDS}; a value given here is used as is)")
+                        f"at most {MAX_DEFAULT_WORDS}; a value given here is used as is). Summaries up to "
+                        f"150%% of the limit are accepted; longer ones are shortened")
     p.add_argument("--focus", help="what to focus on instead of the automatic guess, e.g. 'practical tips'")
     p.add_argument("--lang", default="en", help="preferred caption and output language code (default en)")
     p.add_argument("--model", default=DEFAULT_MODEL, help=f"model passed to claude (default {DEFAULT_MODEL})")
@@ -806,9 +811,11 @@ def main(argv: list[str] | None = None) -> int:
         items, glossary = result["items"], result["glossary"]
 
         total = count_words(items, glossary)
-        if total > args.max_words:
+        allowed = int(args.max_words * SHORTEN_THRESHOLD)
+        if total > allowed:
             log(f"summary is {total} words; asking claude to shorten")
-            PROGRESS.note(f"Summary is {total} words, over the {args.max_words}-word limit; asking claude to shorten it")
+            PROGRESS.note(f"Summary is {total} words, more than 150% of the {args.max_words}-word limit; "
+                          f"asking claude to shorten it")
             shorten_prompt = (
                 f"Word budget: {budget} words total (titles + summaries + glossary). "
                 f"Current total: {total} words.\n\n"
@@ -821,7 +828,7 @@ def main(argv: list[str] | None = None) -> int:
             except YtsumError as e:
                 log(f"shortening failed ({e}); trimming instead")
                 PROGRESS.note("Shortening failed; dropping the lowest-ranked items instead")
-        items, glossary = enforce_word_limit(items, args.max_words, glossary)
+        items, glossary = enforce_word_limit(items, allowed, glossary)
 
         starts = [t for t, _ in blocks]
         for it in items:
