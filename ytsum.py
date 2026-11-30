@@ -227,7 +227,7 @@ def load_cached_transcript(video_id: str, lang: str) -> dict | None:
 
 
 def fetch_transcript(video_id: str, lang: str) -> dict:
-    """Download metadata and captions (two progress steps) and cache the result.
+    """Download metadata and captions and cache the result.
 
     Returns {"meta": {...}, "track": {...}, "pieces": [[t, text], ...]}.
     """
@@ -802,88 +802,115 @@ def require(*tools: str) -> None:
         raise YtsumError(msg, EXIT_MISSING_DEP)
 
 
+def check_args(args: argparse.Namespace) -> None:
+    if args.max_items < 1:
+        raise YtsumError("--max-items must be at least 1", EXIT_USAGE)
+    if args.max_words is not None and args.max_words < 10:
+        raise YtsumError("--max-words must be at least 10", EXIT_USAGE)
+    if args.dir and args.transcript_only:
+        raise YtsumError("--dir cannot be combined with --transcript-only", EXIT_USAGE)
+
+
+def get_transcript(video_id: str, lang: str, use_cache: bool) -> tuple[dict, list[tuple[int, str]]]:
+    """The video's data (from the cache when allowed) and its transcript as timestamped blocks."""
+    data = load_cached_transcript(video_id, lang) if use_cache else None
+    if data:
+        say("Loading cached transcript…")
+    else:
+        data = fetch_transcript(video_id, lang)
+    return data, make_blocks([(t, s) for t, s in data["pieces"]])
+
+
+def summarise(data: dict, blocks: list[tuple[int, str]], vocab: dict[str, int], *, max_items: int,
+              max_words: int | None, focus: str | None, lang: str, model: str) -> dict:
+    """Ask claude for a summary, trim it to the word limit and link each point to its moment.
+
+    Returns {"meta", "video_type", "items", "glossary", "keywords"}.
+    """
+    meta = data["meta"]
+    transcript_words = sum(len(text.split()) for _, text in blocks)
+    if max_words is None:
+        max_words = default_word_limit(transcript_words)
+        say(f"word limit: {max_words} ({WORDS_FRACTION:.0%} of {transcript_words} transcript words, "
+            f"min {MIN_WORDS}, max {MAX_DEFAULT_WORDS})", debug=True)
+
+    prompt = build_prompt(data, blocks, max_items=max_items, word_budget=max_words,
+                          out_lang=LANG_NAMES.get(lang, lang), focus=focus,
+                          known_keywords=vocab_for_prompt(vocab))
+    say(f"transcript: {len(blocks)} blocks, ~{len(prompt.split())} words; calling claude ({model})", debug=True)
+    say(f"Summarising with claude ({model}): {transcript_words:,} transcript words, limit {max_words} words…")
+    result = call_claude(prompt, SYSTEM_PROMPT, model, max_items)
+
+    items, glossary = result["items"], result["glossary"]
+    allowed = int(max_words * OVERRUN_ALLOWANCE)
+    total = count_words(items, glossary)
+    if total > allowed:
+        say(f"Summary is {total} words, more than 150% of the {max_words}-word limit; "
+            f"dropping the lowest-ranked points")
+    items, glossary = enforce_word_limit(items, allowed, glossary)
+
+    starts = [t for t, _ in blocks]
+    for it in items:
+        it["start_seconds"] = snap_timestamp(it["start_seconds"], starts, meta.get("duration"))
+        it["url"] = watch_url(meta["id"], it["start_seconds"])
+
+    return {"meta": meta, "video_type": result["video_type"], "items": items, "glossary": glossary,
+            "keywords": _clean_keywords(result.get("keywords"))}
+
+
+def write_output(summary: dict, directory: Path | None) -> None:
+    """Print the Markdown note, or save it to directory and print its path."""
+    meta = summary["meta"]
+    content = render_md(meta, summary["video_type"], summary["items"], date.today().isoformat(),
+                        summary["glossary"], summary["keywords"])
+    if directory:
+        print(save_output(content, directory.expanduser(), safe_filename(meta["title"], meta["id"]), ".md"))
+    else:
+        sys.stdout.write(content)
+
+
+def record_keywords(path: Path, vocab: dict[str, int], keywords: list[str]) -> None:
+    if not keywords:
+        return
+    new = save_keywords(path, vocab, keywords)
+    reused = [k for k in keywords if k not in new]
+    say("Keywords: " + "; ".join(filter(None, [
+        reused and "reused " + ", ".join(reused),
+        new and "new " + ", ".join(new),
+    ])))
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     configure_output(args.quiet, args.verbose)
     started = time.monotonic()
     try:
-        if args.max_items < 1:
-            raise YtsumError("--max-items must be at least 1", EXIT_USAGE)
-        if args.max_words is not None and args.max_words < 10:
-            raise YtsumError("--max-words must be at least 10", EXIT_USAGE)
-        if args.dir and args.transcript_only:
-            raise YtsumError("--dir cannot be combined with --transcript-only", EXIT_USAGE)
-
+        check_args(args)
         video_id = parse_video_id(args.url)
         require("yt-dlp", *([] if args.transcript_only else ["claude"]))
 
-        cached = None if args.no_cache else load_cached_transcript(video_id, args.lang)
-        if cached:
-            say("Loading cached transcript…")
-            data = cached
-        else:
-            data = fetch_transcript(video_id, args.lang)
-        blocks = make_blocks([(t, s) for t, s in data["pieces"]])
-        transcript_words = sum(len(text.split()) for _, text in blocks)
-
+        data, blocks = get_transcript(video_id, args.lang, use_cache=not args.no_cache)
         if args.transcript_only:
             sys.stdout.write(format_transcript(blocks) + "\n")
             return 0
 
-        if args.max_words is None:
-            args.max_words = default_word_limit(transcript_words)
-            say(f"word limit: {args.max_words} ({WORDS_FRACTION:.0%} of {transcript_words} transcript words, "
-                f"min {MIN_WORDS}, max {MAX_DEFAULT_WORDS})", debug=True)
-
-        out_lang = LANG_NAMES.get(args.lang, args.lang)
         keywords_file = (args.keywords_file or default_keywords_file()).expanduser()
         vocab = load_keywords(keywords_file)
         say(f"keyword vocabulary: {len(vocab)} keywords from {keywords_file}", debug=True)
-        prompt = build_prompt(data, blocks, max_items=args.max_items, word_budget=args.max_words,
-                              out_lang=out_lang, focus=args.focus, known_keywords=vocab_for_prompt(vocab))
-        say(f"transcript: {len(blocks)} blocks, ~{len(prompt.split())} words; calling claude ({args.model})",
-            debug=True)
-        say(f"Summarising with claude ({args.model}): {transcript_words:,} transcript words, "
-            f"limit {args.max_words} words…")
-        result = call_claude(prompt, SYSTEM_PROMPT, args.model, args.max_items)
-        items, glossary = result["items"], result["glossary"]
-        keywords = _clean_keywords(result.get("keywords"))
 
-        total = count_words(items, glossary)
-        allowed = int(args.max_words * OVERRUN_ALLOWANCE)
-        if total > allowed:
-            say(f"Summary is {total} words, more than 150% of the {args.max_words}-word limit; "
-                f"dropping the lowest-ranked points")
-        items, glossary = enforce_word_limit(items, allowed, glossary)
-
-        starts = [t for t, _ in blocks]
-        for it in items:
-            it["start_seconds"] = snap_timestamp(it["start_seconds"], starts, data["meta"].get("duration"))
-            it["url"] = watch_url(video_id, it["start_seconds"])
-
-        meta = data["meta"]
-        content = render_md(meta, result["video_type"], items, date.today().isoformat(), glossary, keywords)
-
-        if args.dir:
-            path = save_output(content, args.dir.expanduser(), safe_filename(meta["title"], video_id),
-                               ".md")
-            print(path)
-        else:
-            sys.stdout.write(content)
-
+        summary = summarise(data, blocks, vocab, max_items=args.max_items, max_words=args.max_words,
+                            focus=args.focus, lang=args.lang, model=args.model)
+        write_output(summary, args.dir)
         # Record keywords only once the output exists, so failed runs don't grow the vocabulary.
-        if keywords:
-            new = save_keywords(keywords_file, vocab, keywords)
-            reused = [k for k in keywords if k not in new]
-            say("Keywords: " + "; ".join(filter(None, [
-                reused and "reused " + ", ".join(reused),
-                new and "new " + ", ".join(new),
-            ])))
+        record_keywords(keywords_file, vocab, summary["keywords"])
 
-        def plural(n: int, word: str) -> str:
-            return f"{n} {word}" + ("" if n == 1 else "s")
-        say(f"Done: {plural(len(items), 'point')}, {plural(count_words(items, glossary), 'word')}, "
-            f"{plural(len(glossary), 'glossary term')}, in {time.monotonic() - started:.0f}s")
+        items, glossary = summary["items"], summary["glossary"]
+        say(f"Done: {_plural(len(items), 'point')}, {_plural(count_words(items, glossary), 'word')}, "
+            f"{_plural(len(glossary), 'glossary term')}, in {time.monotonic() - started:.0f}s")
         return 0
     except YtsumError as e:
         print(f"ytsum: {e}", file=sys.stderr)
