@@ -11,6 +11,12 @@ import ytsum  # noqa: E402
 FIX = Path(__file__).parent / "fixtures"
 
 
+@pytest.fixture(autouse=True)
+def isolated_cache(tmp_path, monkeypatch):
+    """Never read or write the real transcript cache."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+
+
 # --- URL parsing -----------------------------------------------------------
 
 @pytest.mark.parametrize("url", [
@@ -394,3 +400,77 @@ def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert json.loads(captured.out)["word_count"] == 1000  # nothing trimmed
     assert "capped" not in captured.err
+
+
+# --- progress ----------------------------------------------------------------
+
+def _stub_run(monkeypatch, data, fresh: bool):
+    monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
+    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: GOOD)
+    if fresh:
+        def fake_fetch(*a, **k):
+            ytsum.PROGRESS.step("Fetching video information")
+            ytsum.PROGRESS.step("Downloading transcript (en, human-written)")
+            return data
+        monkeypatch.setattr(ytsum, "fetch_transcript", fake_fetch)
+    else:
+        monkeypatch.setattr(ytsum, "load_cached_transcript", lambda *a: data)
+        monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: pytest.fail("should use cache"))
+
+
+DATA = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
+        "track": {"key": "en", "auto": False, "lang": "en"},
+        "pieces": [[0.0, "hello there."], [30.0, "general remarks."]]}
+
+
+def test_progress_fresh_download(monkeypatch, capsys):
+    _stub_run(monkeypatch, DATA, fresh=True)
+    assert ytsum.main(["wjZofJX0v4M"]) == 0
+    out, err = capsys.readouterr()
+    steps = [l for l in err.splitlines() if l.startswith("Step")]
+    assert steps == ["Step 1/3 - Fetching video information",
+                     "Step 2/3 - Downloading transcript (en, human-written)",
+                     "Step 3/3 - Summarising with claude (sonnet): 4 transcript words, limit 120 words"]
+    assert err.splitlines()[-1].startswith("  Done: 2 points, 26 words, 2 glossary terms, in ")
+    assert "Step" not in out  # stdout carries only the summary
+
+
+def test_progress_cached(monkeypatch, capsys):
+    _stub_run(monkeypatch, DATA, fresh=False)
+    assert ytsum.main(["wjZofJX0v4M"]) == 0
+    steps = [l for l in capsys.readouterr().err.splitlines() if l.startswith("Step")]
+    assert steps == ["Step 1/2 - Loading cached transcript",
+                     "Step 2/2 - Summarising with claude (sonnet): 4 transcript words, limit 120 words"]
+
+
+def test_progress_transcript_only_cached(monkeypatch, capsys):
+    _stub_run(monkeypatch, DATA, fresh=False)
+    assert ytsum.main(["wjZofJX0v4M", "--transcript-only"]) == 0
+    out, err = capsys.readouterr()
+    assert err.strip() == "Step 1/1 - Loading cached transcript"
+    assert out.startswith("[t=0] hello there.")
+
+
+def test_progress_quiet(monkeypatch, capsys):
+    _stub_run(monkeypatch, DATA, fresh=True)
+    assert ytsum.main(["wjZofJX0v4M", "-q"]) == 0
+    out, err = capsys.readouterr()
+    assert err == "" and out.startswith("---")
+
+
+def test_progress_reports_shortening(monkeypatch, capsys):
+    long = {"video_type": "talk", "glossary": [], "items": [item(5, 100, n) for n in range(3)]}
+    _stub_run(monkeypatch, DATA, fresh=False)
+    responses = iter([long, GOOD])
+    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: next(responses))
+    assert ytsum.main(["wjZofJX0v4M"]) == 0
+    assert "  Summary is 315 words, over the 120-word limit; asking claude to shorten it" \
+        in capsys.readouterr().err
+
+
+def test_progress_done_line_singular(monkeypatch, capsys):
+    one = {"video_type": "talk", "items": [GOOD["items"][0]], "glossary": [GOOD["glossary"][0]]}
+    _stub_run(monkeypatch, DATA, fresh=False)
+    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: one)
+    assert ytsum.main(["wjZofJX0v4M"]) == 0
+    assert "  Done: 1 point, 14 words, 1 glossary term, in " in capsys.readouterr().err

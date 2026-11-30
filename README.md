@@ -56,7 +56,7 @@ ln -s "$PWD/ytsum.py" ~/.local/bin/ytsum
 
 ```
 ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE]
-          [--model MODEL] [--format text|md|json] [--transcript-only] [--no-cache] [-v]
+          [--model MODEL] [--format text|md|json] [--transcript-only] [--no-cache] [-q] [-v]
 ```
 
 | Option | Default | Notes |
@@ -70,6 +70,7 @@ ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--lang CODE
 | `--format` | `md` | `md` (Markdown + front matter), `text` (terminal layout), `json` (scripting) |
 | `--transcript-only` | | Print the cleaned, timestamped transcript (no `claude` call) |
 | `--no-cache` | | Transcripts are cached in `${XDG_CACHE_HOME:-~/.cache}/ytsum/` |
+| `-q, --quiet` | | Hide the progress lines (`Step 1/3 - Fetching video information`, …) that are written to stderr; errors still show |
 
 Exit codes: 1 usage, 2 missing dependency, 3 no transcript, 4 bad model output, 5 download failed.
 

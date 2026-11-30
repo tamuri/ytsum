@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -50,6 +51,26 @@ class YtsumError(Exception):
 def log(msg: str) -> None:
     if VERBOSE:
         print(f"ytsum: {msg}", file=sys.stderr)
+
+
+class Progress:
+    """Writes "Step x/n - ..." lines to stderr so stdout stays clean for the summary."""
+
+    def __init__(self, total: int = 0, enabled: bool = False):
+        self.total, self.enabled, self.n = total, enabled, 0
+
+    def step(self, msg: str) -> None:
+        self.n += 1
+        if self.enabled:
+            print(f"Step {self.n}/{self.total} - {msg}", file=sys.stderr, flush=True)
+
+    def note(self, msg: str) -> None:
+        """Extra detail within the current step."""
+        if self.enabled:
+            print(f"  {msg}", file=sys.stderr, flush=True)
+
+
+PROGRESS = Progress()  # silent until main() configures it
 
 
 # --------------------------------------------------------------------------
@@ -198,19 +219,33 @@ def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
-def fetch_transcript(video_id: str, lang: str, use_cache: bool) -> dict:
-    """Return {"meta": {...}, "track": {...}, "pieces": [[t, text], ...]}."""
-    cache_file = cache_dir() / f"{video_id}.{lang}.json"
-    if use_cache and cache_file.exists():
-        log(f"using cached transcript {cache_file}")
-        try:
-            return json.loads(cache_file.read_text())
-        except (OSError, json.JSONDecodeError):
-            log("cache unreadable, refetching")
+def cache_file_for(video_id: str, lang: str) -> Path:
+    return cache_dir() / f"{video_id}.{lang}.json"
 
+
+def load_cached_transcript(video_id: str, lang: str) -> dict | None:
+    cache_file = cache_file_for(video_id, lang)
+    if not cache_file.exists():
+        return None
+    try:
+        data = json.loads(cache_file.read_text())
+        log(f"using cached transcript {cache_file}")
+        return data
+    except (OSError, json.JSONDecodeError):
+        log("cache unreadable, refetching")
+        return None
+
+
+def fetch_transcript(video_id: str, lang: str) -> dict:
+    """Download metadata and captions (two progress steps) and cache the result.
+
+    Returns {"meta": {...}, "track": {...}, "pieces": [[t, text], ...]}.
+    """
+    cache_file = cache_file_for(video_id, lang)
     url = f"https://www.youtube.com/watch?v={video_id}"
     with tempfile.TemporaryDirectory(prefix="ytsum-") as tmp:
         tmpdir = Path(tmp)
+        PROGRESS.step("Fetching video information")
         proc = run(["yt-dlp", "-J", "--skip-download", "--no-warnings", "--no-playlist", url])
         if proc.returncode != 0:
             raise YtsumError(f"yt-dlp failed: {_last_line(proc.stderr)}", EXIT_DOWNLOAD_FAILED)
@@ -235,7 +270,8 @@ def fetch_transcript(video_id: str, lang: str, use_cache: bool) -> dict:
         if choice is None:
             raise YtsumError("this video has no captions or auto-generated transcript", EXIT_NO_TRANSCRIPT)
         key, is_auto = choice
-        log(f"caption track: {key} ({'auto-generated' if is_auto else 'human'})")
+        PROGRESS.note(f'"{meta["title"]}" ({fmt_time(meta["duration"])})')
+        PROGRESS.step(f"Downloading transcript ({key}, {'auto-generated' if is_auto else 'human-written'})")
 
         sub_flag = "--write-auto-subs" if is_auto else "--write-subs"
         proc = run([
@@ -463,6 +499,8 @@ def call_claude(prompt: str, system: str, model: str, max_items: int, attempts: 
             except ValueError as e:
                 last_err = str(e)
         log(f"claude attempt {attempt} failed: {last_err}")
+        if attempt < attempts:
+            PROGRESS.note(f"claude returned an unusable answer; retrying ({attempt + 1}/{attempts})")
     raise YtsumError(f"summarisation failed: {last_err}", EXIT_BAD_MODEL_OUTPUT)
 
 
@@ -705,6 +743,7 @@ def build_parser() -> argparse.ArgumentParser:
                         "prints the saved path")
     p.add_argument("--transcript-only", action="store_true", help="print the cleaned transcript and exit")
     p.add_argument("--no-cache", action="store_true", help="ignore and overwrite any cached transcript")
+    p.add_argument("-q", "--quiet", action="store_true", help="don't show progress on stderr (errors still show)")
     p.add_argument("-v", "--verbose", action="store_true", help="log commands and decisions to stderr")
     return p
 
@@ -720,9 +759,10 @@ def require(*tools: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    global VERBOSE
+    global VERBOSE, PROGRESS
     args = build_parser().parse_args(argv)
     VERBOSE = args.verbose
+    started = time.monotonic()
     try:
         if args.max_items < 1:
             raise YtsumError("--max-items must be at least 1", EXIT_USAGE)
@@ -734,15 +774,22 @@ def main(argv: list[str] | None = None) -> int:
         video_id = parse_video_id(args.url)
         require("yt-dlp", *([] if args.transcript_only else ["claude"]))
 
-        data = fetch_transcript(video_id, args.lang, use_cache=not args.no_cache)
+        cached = None if args.no_cache else load_cached_transcript(video_id, args.lang)
+        PROGRESS = Progress(total=(1 if cached else 2) + (0 if args.transcript_only else 1),
+                            enabled=not args.quiet)
+        if cached:
+            PROGRESS.step("Loading cached transcript")
+            data = cached
+        else:
+            data = fetch_transcript(video_id, args.lang)
         blocks = make_blocks([(t, s) for t, s in data["pieces"]])
+        transcript_words = sum(len(text.split()) for _, text in blocks)
 
         if args.transcript_only:
             sys.stdout.write(format_transcript(blocks) + "\n")
             return 0
 
         if args.max_words is None:
-            transcript_words = sum(len(text.split()) for _, text in blocks)
             args.max_words = default_word_limit(transcript_words)
             log(f"word limit: {args.max_words} ({WORDS_FRACTION:.0%} of {transcript_words} transcript words, "
                 f"min {MIN_WORDS}, max {MAX_DEFAULT_WORDS})")
@@ -753,12 +800,15 @@ def main(argv: list[str] | None = None) -> int:
         prompt = build_prompt(data, blocks, max_items=args.max_items, word_budget=budget,
                               out_lang=out_lang, focus=args.focus)
         log(f"transcript: {len(blocks)} blocks, ~{len(prompt.split())} words; calling claude ({args.model})")
+        PROGRESS.step(f"Summarising with claude ({args.model}): {transcript_words:,} transcript words, "
+                      f"limit {args.max_words} words")
         result = call_claude(prompt, SYSTEM_PROMPT, args.model, args.max_items)
         items, glossary = result["items"], result["glossary"]
 
         total = count_words(items, glossary)
         if total > args.max_words:
             log(f"summary is {total} words; asking claude to shorten")
+            PROGRESS.note(f"Summary is {total} words, over the {args.max_words}-word limit; asking claude to shorten it")
             shorten_prompt = (
                 f"Word budget: {budget} words total (titles + summaries + glossary). "
                 f"Current total: {total} words.\n\n"
@@ -770,6 +820,7 @@ def main(argv: list[str] | None = None) -> int:
                 items, glossary = shorter["items"], shorter["glossary"]
             except YtsumError as e:
                 log(f"shortening failed ({e}); trimming instead")
+                PROGRESS.note("Shortening failed; dropping the lowest-ranked items instead")
         items, glossary = enforce_word_limit(items, args.max_words, glossary)
 
         starts = [t for t, _ in blocks]
@@ -792,6 +843,10 @@ def main(argv: list[str] | None = None) -> int:
             print(path)
         else:
             sys.stdout.write(content)
+        def plural(n: int, word: str) -> str:
+            return f"{n} {word}" + ("" if n == 1 else "s")
+        PROGRESS.note(f"Done: {plural(len(items), 'point')}, {plural(count_words(items, glossary), 'word')}, "
+                      f"{plural(len(glossary), 'glossary term')}, in {time.monotonic() - started:.0f}s")
         return 0
     except YtsumError as e:
         print(f"ytsum: {e}", file=sys.stderr)
