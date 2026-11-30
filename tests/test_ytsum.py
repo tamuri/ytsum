@@ -520,14 +520,29 @@ def test_keyword_store_roundtrip(tmp_path):
     assert not list(path.parent.glob("*.tmp"))
 
 
-def test_load_keywords_tolerates_bad_files(tmp_path):
+@pytest.mark.parametrize("content", ["not json", '["a", "b"]'])
+def test_load_keywords_rejects_bad_files(tmp_path, content):
     p = tmp_path / "k.json"
-    p.write_text("not json")
-    assert ytsum.load_keywords(p) == {}
-    p.write_text('["a", "b"]')
-    assert ytsum.load_keywords(p) == {}
+    p.write_text(content)
+    with pytest.raises(ytsum.YtsumError) as e:
+        ytsum.load_keywords(p)
+    assert str(p) in str(e.value)
+
+
+def test_load_keywords_normalises_hand_edited_keys(tmp_path):
+    p = tmp_path / "k.json"
     p.write_text('{"Machine Learning": 2, "machine-learning": 1, "bad": "x", "2024": 3}')
     assert ytsum.load_keywords(p) == {"machine-learning": 3}
+
+
+def test_cli_broken_keywords_file_is_not_overwritten(tmp_path, monkeypatch, capsys):
+    kw_file = tmp_path / "keywords.json"
+    kw_file.write_text('{"ai": 3,')
+    _stub_run(monkeypatch, DATA, fresh=False)
+    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: pytest.fail("should stop before calling claude"))
+    assert ytsum.main(["wjZofJX0v4M", "--keywords-file", str(kw_file)]) != 0
+    assert "cannot read keywords file" in capsys.readouterr().err
+    assert kw_file.read_text() == '{"ai": 3,'
 
 
 def test_vocab_for_prompt_keeps_most_used(monkeypatch):

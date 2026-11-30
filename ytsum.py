@@ -307,16 +307,21 @@ def normalise_keyword(kw: str) -> str | None:
 
 
 def load_keywords(path: Path) -> dict[str, int]:
-    """Return {keyword: times used}; an unreadable or missing file is an empty vocabulary."""
+    """Return {keyword: times used}; a missing file is an empty vocabulary.
+
+    A file that cannot be read stops the run, because saving would replace it.
+    """
+    if not path.exists():
+        return {}
     try:
         raw = json.loads(path.read_text())
-    except FileNotFoundError:
-        return {}
-    except (OSError, json.JSONDecodeError) as e:
-        say(f"ignoring unreadable keywords file {path}: {e}", debug=True)
-        return {}
+        if not isinstance(raw, dict):
+            raise ValueError("expected a JSON object of keywords and their counts")
+    except (OSError, ValueError) as e:
+        raise YtsumError(f"cannot read keywords file {path}: {e}\n"
+                         f"Fix the file, or delete it to start a new keyword list.", EXIT_USAGE) from None
     vocab: dict[str, int] = {}
-    for k, v in (raw.items() if isinstance(raw, dict) else []):
+    for k, v in raw.items():
         if (kw := normalise_keyword(str(k))) and isinstance(v, int):
             vocab[kw] = vocab.get(kw, 0) + v
     return vocab
