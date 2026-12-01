@@ -59,6 +59,7 @@ words count towards the word limit.
 
 - [`uv`](https://docs.astral.sh/uv/) (runs the script; Python is fetched automatically if needed)
 - [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) — keep it up to date (`brew upgrade yt-dlp`)
+  - On Linux, distro packages (e.g. `apt install yt-dlp`) are often too old for YouTube and fail with "Requested format is not available". Install a current version with `uv tool install yt-dlp` (upgrade with `uv tool upgrade yt-dlp`).
 - [`claude`](https://claude.com/claude-code), logged in
 
 ## Install
