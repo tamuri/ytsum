@@ -152,8 +152,7 @@ class CaptionTrack(_OptionalCaptionTrack):
 class Transcript(TypedDict):
     meta: VideoMetadata
     track: CaptionTrack
-    # The download yields tuples. JSON stores those pairs as lists.
-    pieces: Sequence[Sequence[float | str]]
+    pieces: Sequence[tuple[float, str]]
 
 
 def choose_track(meta: dict) -> tuple[str, bool] | None:
@@ -204,23 +203,22 @@ def parse_json3(data: dict) -> list[tuple[float, str]]:
 
 
 def make_blocks(
-    pieces: Sequence[Sequence[float | str]], soft_secs: float = 20.0, hard_secs: float = 35.0
+    pieces: Sequence[tuple[float, str]], soft_secs: float = 20.0, hard_secs: float = 35.0
 ) -> list[tuple[int, str]]:
     """Merge caption pieces into ~20-35s blocks, breaking at sentence ends where possible."""
     blocks: list[tuple[int, str]] = []
     start = 0.0
     buf: list[str] = []
     for timestamp, text in pieces:
-        t = cast(float, timestamp)
         if buf:
-            elapsed = t - start
+            elapsed = timestamp - start
             sentence_end = buf[-1].rstrip().endswith((".", "?", "!", "…"))
             if elapsed >= hard_secs or (elapsed >= soft_secs and sentence_end):
                 blocks.append((int(start), " ".join(buf)))
                 buf = []
         if not buf:
-            start = t
-        buf.append(cast(str, text))
+            start = timestamp
+        buf.append(text)
     if buf:
         blocks.append((int(start), " ".join(buf)))
     return blocks
@@ -327,14 +325,17 @@ def read_cached_transcript(path: Path) -> Transcript:
             or not isinstance(track.get("auto"), bool)):
         raise ValueError("expected a caption track with a language and an auto flag")
 
-    pieces = data.get("pieces")
-    if not isinstance(pieces, list) or not pieces:
+    raw_pieces = data.get("pieces")
+    if not isinstance(raw_pieces, list) or not raw_pieces:
         raise ValueError("expected a non-empty list of caption pieces")
-    for piece in pieces:
+    pieces: list[tuple[float, str]] = []
+    for piece in raw_pieces:
         if (not isinstance(piece, list) or len(piece) != 2
                 or type(piece[0]) not in (int, float) or not math.isfinite(piece[0])
                 or not isinstance(piece[1], str) or not piece[1]):
             raise ValueError("expected each caption piece to contain a timestamp and text")
+        pieces.append((piece[0], piece[1]))
+    data["pieces"] = pieces
     return cast(Transcript, data)
 
 
