@@ -20,12 +20,9 @@ from pathlib import Path
 from typing import TypedDict, cast
 from urllib.parse import parse_qs, urlparse
 
-# Default word limit: a share of the transcript's length, within [MIN_WORDS, MAX_DEFAULT_WORDS].
-# An explicit --max-words replaces it and is not capped.
 MAX_DEFAULT_WORDS = 750
 WORDS_FRACTION = 0.10
-MIN_WORDS = 120
-# The prompt sets a word target. Summaries above 1.5x the target lose their lowest-ranked points.
+MIN_DEFAULT_WORDS = 120
 OVERRUN_ALLOWANCE = 1.5
 DEFAULT_MODEL = "sonnet"
 
@@ -667,8 +664,7 @@ def run_summariser(prompt: str, model: str, max_items: int) -> SummaryResult:
 
 
 def default_word_limit(transcript_words: int) -> int:
-    """10% of the transcript, but at least MIN_WORDS and at most MAX_DEFAULT_WORDS."""
-    return max(MIN_WORDS, min(MAX_DEFAULT_WORDS, round(transcript_words * WORDS_FRACTION)))
+    return max(MIN_DEFAULT_WORDS, min(MAX_DEFAULT_WORDS, round(transcript_words * WORDS_FRACTION)))
 
 
 def count_words(items: Sequence[SummaryItem], glossary: Sequence[GlossaryEntry] = ()) -> int:
@@ -679,42 +675,37 @@ def count_words(items: Sequence[SummaryItem], glossary: Sequence[GlossaryEntry] 
 def trim_summary(
     items: list[SummaryItem], word_target: int, glossary: Sequence[GlossaryEntry] = ()
 ) -> tuple[list[SummaryItem], Sequence[GlossaryEntry]]:
-    """Drop lowest-ranked items when the summary exceeds the allowed word overrun.
-
-    Recount the glossary after each drop. Always keep the top item.
-    """
-    cutoff = int(word_target * OVERRUN_ALLOWANCE)
-    original_words = total = count_words(items, glossary)
-    kept = items
-    while total > cutoff and len(kept) > 1:
-        kept = kept[:-1]
-        text = "\n".join(f"{item['title']}\n{item['summary']}" for item in kept)
+    trim_threshold = int(word_target * OVERRUN_ALLOWANCE)
+    original_words = remaining_words = count_words(items, glossary)
+    kept_items = items
+    while remaining_words > trim_threshold and len(kept_items) > 1:
+        kept_items = kept_items[:-1]
+        kept_text = "\n".join(f"{item['title']}\n{item['summary']}" for item in kept_items)
+        # Removing unused definitions may free enough room to keep the next point.
         glossary = [
             entry for entry in glossary
             if (term := entry["term"].strip())
-            and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", text, re.IGNORECASE)
+            and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", kept_text, re.IGNORECASE)
         ]
-        total = count_words(kept, glossary)
-    if len(kept) < len(items):
+        remaining_words = count_words(kept_items, glossary)
+    if len(kept_items) < len(items):
         logger.info(f"Summary is {original_words} words, more than {OVERRUN_ALLOWANCE:.0%} of the "
                     f"{word_target}-word limit; dropping the lowest-ranked points")
-    return kept, glossary
+    return kept_items, glossary
 
 
-def snap_timestamp(t: int, block_starts: list[int]) -> int:
-    """The latest block start at or before t (0 if there is none)."""
-    return max((s for s in block_starts if s <= t), default=0)
+def snap_timestamp(requested_seconds: int, block_starts: list[int]) -> int:
+    return max((start for start in block_starts if start <= requested_seconds), default=0)
 
 
 def summarise(transcript: Transcript, vocab: dict[str, int], *, max_items: int,
               max_words: int | None, focus: str | None, model: str) -> VideoSummary:
-    """Generate a summary, apply the word limit and align timestamps to transcript blocks."""
     blocks = transcript["blocks"]
     transcript_words = sum(len(text.split()) for _, text in blocks)
     if max_words is None:
         max_words = default_word_limit(transcript_words)
         logger.debug(f"word limit: {max_words} ({WORDS_FRACTION:.0%} of {transcript_words} transcript words, "
-                     f"min {MIN_WORDS}, max {MAX_DEFAULT_WORDS})")
+                     f"min {MIN_DEFAULT_WORDS}, max {MAX_DEFAULT_WORDS})")
 
     prompt = build_prompt(transcript, max_items=max_items, word_budget=max_words, focus=focus,
                           known_keywords=vocab_for_prompt(vocab))
@@ -727,9 +718,9 @@ def summarise(transcript: Transcript, vocab: dict[str, int], *, max_items: int,
 
     items, glossary = trim_summary(items, max_words, result["glossary"])
 
-    starts = [t for t, _ in blocks]
+    block_starts = [start for start, _ in blocks]
     items = [
-        {**item, "start_seconds": snap_timestamp(item["start_seconds"], starts)}
+        {**item, "start_seconds": snap_timestamp(item["start_seconds"], block_starts)}
         for item in items
     ]
 
@@ -870,7 +861,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="requested maximum number of points (default 8). Warns if the summariser returns more")
     p.add_argument("--max-words", type=int_at_least(10), default=None,
                    help=f"total word limit for the summary including the glossary (default: "
-                        f"{WORDS_FRACTION:.0%}% of the transcript's words, at least {MIN_WORDS}; "
+                        f"{WORDS_FRACTION:.0%}% of the transcript's words, at least {MIN_DEFAULT_WORDS}; "
                         f"at most {MAX_DEFAULT_WORDS}; a value given here is used as is). The summariser aims for it; "
                         f"above {OVERRUN_ALLOWANCE:.0%}%, ytsum drops lowest-ranked points as needed and keeps "
                         "the top point")
