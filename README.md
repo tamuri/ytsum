@@ -1,10 +1,9 @@
 # ytsum
 
-Summarise a YouTube video from its transcript: the most important points, ranked by
-importance, each with a title, a short explanation and a timestamped link, followed by a
-short glossary. The summary is always in British English, whatever language the video is
-in. The length scales with the video: 10% of the transcript's words (at least 120 and at
-most 750); `--max-words` sets any limit you like instead.
+Summarises a YouTube video from its transcript: the most important points, each with a title, 
+a short explanation and a timestamped link, followed by a short glossary. The summary is always 
+in British English. The length scales with the video: 10% of the transcript's words; `--max-words` 
+sets any limit you like instead.
 
 ```
 $ ytsum --dir ~/Vault/YouTube https://www.youtube.com/watch?v=wjZofJX0v4M
@@ -39,21 +38,14 @@ tags:
 
 The output is Markdown with [Obsidian properties](https://help.obsidian.md/properties)
 (YAML front matter). The keys match Obsidian Web Clipper's, so the notes sit alongside
-clipped pages in a vault. The note ends with a `Word count: N` line giving the words in
-the points and glossary.
+clipped pages in a vault.
 
 The `tags` include 3–6 **topic keywords**. ytsum keeps every keyword it has used, with
 a count, in `${XDG_DATA_HOME:-~/.local/share}/ytsum/keywords.json` (or `--keywords-file`). The most-used
 ones are offered to Claude for reuse, and a new keyword is only created when none fits,
-so related videos end up with the same tags. Keywords are lowercase and hyphenated,
-and never contain `/` (which Obsidian would read as a nested tag). Point
+so related videos end up with the same tags. Point
 `--keywords-file` into your vault to keep the list with your notes, or edit the file to
-merge or remove keywords. If the file cannot be read (for example after a typo while
-editing), ytsum stops with an error rather than replacing it.
-
-After the list comes a **Glossary** of up to five technical terms used in the summary,
-each defined in one sentence. It is left out when nothing needs explaining, and its
-words count towards the word limit.
+merge or remove keywords.
 
 ## Requirements
 
