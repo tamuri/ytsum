@@ -893,6 +893,9 @@ def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, 
     result = run_summariser(prompt, model, max_items)
 
     items = result["items"]
+    if len(items) > max_items:
+        logger.warning(f"Summariser returned {len(items)} points, exceeding the requested maximum of {max_items}.")
+
     glossary: Sequence[GlossaryEntry] = result["glossary"]
     allowed = int(max_words * OVERRUN_ALLOWANCE)
     total = count_words(items, glossary)

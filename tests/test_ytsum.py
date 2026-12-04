@@ -463,6 +463,21 @@ DATA = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
 SUMMARISING = f"Summarising ({ytsum.DEFAULT_MODEL}): 4 transcript words, limit 120 words…"
 
 
+def test_cli_warns_and_writes_summary_when_item_limit_is_exceeded(monkeypatch, capsys):
+    monkeypatch.setattr(ytsum, "fetch_transcript", Mock(return_value=DATA))
+    monkeypatch.setattr(ytsum.shutil, "which", lambda tool: "/bin/" + tool)
+    run = Mock(return_value=CompletedProcess(
+        "claude", 0, stdout=summariser_response(VALID_SUMMARY_RESULT),
+    ))
+    monkeypatch.setattr(ytsum, "run", run)
+
+    assert ytsum.main([DATA["meta"]["id"], "--max-items", "1", "--quiet"]) == 0
+    out, err = capsys.readouterr()
+    assert "2. **Embeddings**" in out
+    assert err == "Summariser returned 2 points, exceeding the requested maximum of 1.\n"
+    run.assert_called_once()
+
+
 def test_progress_fresh_download(monkeypatch, capsys):
     _stub_run(monkeypatch, DATA, fresh=True)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
