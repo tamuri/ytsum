@@ -72,26 +72,25 @@ _ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
 def parse_video_id(url_or_id: str) -> str:
-    """Extract the 11-character video id from any common YouTube URL form."""
-    s = url_or_id.strip()
-    if _ID_RE.match(s):
-        return s
-    if "://" not in s:
-        s = "https://" + s
-    u = urlparse(s)
-    host = (u.hostname or "").lower().removeprefix("www.").removeprefix("m.")
-    candidate = None
+    url = url_or_id.strip()
+    if _ID_RE.match(url):
+        return url
+    if "://" not in url:
+        url = "https://" + url
+    parsed_url = urlparse(url)
+    host = (parsed_url.hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    video_id = None
     if host == "youtu.be":
-        candidate = u.path.lstrip("/").split("/")[0]
+        video_id = parsed_url.path.lstrip("/").split("/")[0]
     elif host.endswith("youtube.com") or host.endswith("youtube-nocookie.com"):
-        if u.path == "/watch":
-            candidate = parse_qs(u.query).get("v", [None])[0]
+        if parsed_url.path == "/watch":
+            video_id = parse_qs(parsed_url.query).get("v", [None])[0]
         else:
-            parts = [p for p in u.path.split("/") if p]
+            parts = [p for p in parsed_url.path.split("/") if p]
             if len(parts) >= 2 and parts[0] in {"shorts", "live", "embed", "v", "e"}:
-                candidate = parts[1]
-    if candidate and _ID_RE.match(candidate):
-        return candidate
+                video_id = parts[1]
+    if video_id and _ID_RE.match(video_id):
+        return video_id
     raise YtsumError(f"not a recognisable YouTube video URL or id: {url_or_id!r}")
 
 
