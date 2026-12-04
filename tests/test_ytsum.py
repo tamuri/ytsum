@@ -83,7 +83,7 @@ def test_english_wins_when_it_exists():
 
 def test_foreign_video_uses_original_language():
     # German video without English captions of its own: use the German ones, not
-    # machine-translated English. Claude translates.
+    # machine-translated English. The summariser translates the original track.
     assert ytsum.choose_track(meta([], ["de-orig", "en", "fr"], "de")) == ("de-orig", True)
     assert ytsum.choose_track(meta(["de"], ["de-orig", "en"], "de")) == ("de", False)
     assert ytsum.choose_track(meta([], ["ar-orig", "de-orig", "en"], "de")) == ("de-orig", True)
@@ -131,14 +131,14 @@ def test_blocks_reasonable(name):
     assert sum(len(t.split()) for _, t in blocks) == sum(len(t.split()) for _, t in pieces)
 
 
-# --- claude output parsing ---------------------------------------------------
+# --- summariser output -------------------------------------------------------
 
-def envelope(structured=None, result="", is_error=False):
+def summariser_response(payload=None, result="", is_error=False):
     return json.dumps({"type": "result", "is_error": is_error, "result": result,
-                       "structured_output": structured})
+                       "structured_output": payload})
 
 
-GOOD = {"video_type": "explainer", "items": [
+VALID_SUMMARY_RESULT = {"video_type": "explainer", "items": [
     {"title": "Attention shares context", "summary": "Tokens exchange meaning.", "start_seconds": 372},
     {"title": "Embeddings", "summary": "Words become vectors.", "start_seconds": 100},
 ], "glossary": [
@@ -147,8 +147,8 @@ GOOD = {"video_type": "explainer", "items": [
 ], "keywords": []}
 
 
-def test_parse_claude_structured():
-    out = ytsum.parse_summariser_output(envelope(GOOD))
+def test_parse_summariser_output_returns_summary():
+    out = ytsum.parse_summariser_output(summariser_response(VALID_SUMMARY_RESULT))
     assert out["video_type"] == "explainer"
     assert [i["start_seconds"] for i in out["items"]] == [372, 100]
     assert [g["term"] for g in out["glossary"]] == ["Tokens", "Embeddings"]
@@ -156,40 +156,53 @@ def test_parse_claude_structured():
 
 @pytest.mark.parametrize("bad", [
     "not json",
-    envelope(GOOD, is_error=True),
-    envelope(None),
-    envelope(dict(GOOD, items=[])),
+    summariser_response(VALID_SUMMARY_RESULT, is_error=True),
+    summariser_response(None),
+    summariser_response(dict(VALID_SUMMARY_RESULT, items=[])),
 ])
-def test_parse_claude_rejects(bad):
+def test_parse_summariser_output_rejects_invalid_response(bad):
     with pytest.raises(ValueError):
         ytsum.parse_summariser_output(bad)
 
 
 @pytest.mark.parametrize("bad", [
     "[]",
-    envelope(dict(GOOD, items=[dict(GOOD["items"][0], start_seconds="372")])),
+    summariser_response(dict(VALID_SUMMARY_RESULT, items=[dict(VALID_SUMMARY_RESULT["items"][0], start_seconds="372")])),
 ])
-def test_call_claude_recovers_on_retry(monkeypatch, bad):
+def test_run_summariser_recovers_on_retry(monkeypatch, bad):
     run = Mock(side_effect=[
-        CompletedProcess("claude", 0, stdout=bad),
-        CompletedProcess("claude", 0, stdout=envelope(GOOD)),
+        CompletedProcess("summariser", 0, stdout=bad),
+        CompletedProcess("summariser", 0, stdout=summariser_response(VALID_SUMMARY_RESULT)),
     ])
     monkeypatch.setattr(ytsum, "run", run)
 
-    assert ytsum.run_summariser("prompt", "sonnet", max_items=2) == GOOD
+    assert ytsum.run_summariser("prompt", "test-model", max_items=2) == VALID_SUMMARY_RESULT
     assert run.call_count == 2
 
 
-def test_call_claude_reports_last_error_after_retry(monkeypatch):
+def test_run_summariser_reports_last_error_after_retry(monkeypatch):
     run = Mock(side_effect=[
-        CompletedProcess("claude", 0, stdout="[]"),
-        CompletedProcess("claude", 0, stdout=envelope(dict(GOOD, keywords=[123]))),
+        CompletedProcess("summariser", 0, stdout="[]"),
+        CompletedProcess("summariser", 0, stdout=summariser_response(dict(VALID_SUMMARY_RESULT, keywords=[123]))),
     ])
     monkeypatch.setattr(ytsum, "run", run)
 
     with pytest.raises(ytsum.YtsumError, match=r"summarisation failed: .*structured_output: keywords"):
-        ytsum.run_summariser("prompt", "sonnet", max_items=2)
+        ytsum.run_summariser("prompt", "test-model", max_items=2)
     assert run.call_count == 2
+
+
+@pytest.mark.parametrize("payload, field", [
+    (None, "summary object"),
+    (dict(VALID_SUMMARY_RESULT, video_type=123), "video_type"),
+    (dict(VALID_SUMMARY_RESULT, items=[]), "items"),
+    (dict(VALID_SUMMARY_RESULT, items=[{"title": "A", "summary": "B", "start_seconds": True}]), "start_seconds"),
+    (dict(VALID_SUMMARY_RESULT, glossary=[{"term": "Tokens"}]), "glossary"),
+    (dict(VALID_SUMMARY_RESULT, keywords=[123]), "keywords"),
+])
+def test_validate_summary_result_rejects_invalid_payload(payload, field):
+    with pytest.raises(ValueError, match=field):
+        ytsum.validate_summary_result(payload)
 
 
 # --- word limit and timestamps -----------------------------------------------
@@ -265,7 +278,7 @@ def summary_of(meta=META, video_type="", items=(), glossary=(), keywords=()):
 
 
 def test_render_md():
-    items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
+    items = [dict(VALID_SUMMARY_RESULT["items"][0], url=ytsum.watch_url(META["id"], 372))]
     meta = dict(META, upload_date="20240401")
     out = ytsum.render_md(summary_of(meta, "explainer", items), "2026-11-29")
     assert out.startswith("---\ntitle: \"Transformers\"\n")
@@ -284,8 +297,8 @@ def test_render_md():
 
 
 def test_render_md_glossary():
-    items = [dict(GOOD["items"][0], url=ytsum.watch_url(META["id"], 372))]
-    glossary = GOOD["glossary"] + [{"term": "snake_case [x]", "definition": "d"}]
+    items = [dict(VALID_SUMMARY_RESULT["items"][0], url=ytsum.watch_url(META["id"], 372))]
+    glossary = VALID_SUMMARY_RESULT["glossary"] + [{"term": "snake_case [x]", "definition": "d"}]
     out = ytsum.render_md(summary_of(META, "", items, glossary), "2026-11-29")
     assert out.endswith("## Glossary\n\n"
                         "- **Tokens**: Small chunks of text the model reads.\n"
@@ -339,7 +352,7 @@ def test_cli_dir_saves_file(tmp_path, monkeypatch, capsys):
             "pieces": [[0.0, "hello."], [30.0, "world."]]}
     monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
-    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: GOOD)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: VALID_SUMMARY_RESULT)
     assert ytsum.main(["wjZofJX0v4M", "--dir", str(tmp_path)]) == 0
     saved = tmp_path / "A B C.md"
     assert capsys.readouterr().out.strip() == str(saved)
@@ -412,7 +425,7 @@ def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
 
 def _stub_run(monkeypatch, data, fresh: bool):
     monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
-    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: GOOD)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: VALID_SUMMARY_RESULT)
     if fresh:
         def fake_fetch(*a, **k):
             ytsum.say("Fetching video information…")
@@ -431,7 +444,7 @@ DATA = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
         "pieces": [[0.0, "hello there."], [30.0, "general remarks."]]}
 
 
-SUMMARISING = "Summarising (sonnet): 4 transcript words, limit 120 words…"
+SUMMARISING = f"Summarising ({ytsum.DEFAULT_MODEL}): 4 transcript words, limit 120 words…"
 
 
 def test_progress_fresh_download(monkeypatch, capsys):
@@ -515,19 +528,20 @@ def test_progress_reports_trimming(monkeypatch, capsys):
 
 
 def test_progress_done_line_singular(monkeypatch, capsys):
-    one = {"video_type": "talk", "keywords": [], "items": [GOOD["items"][0]], "glossary": [GOOD["glossary"][0]]}
+    one = dict(VALID_SUMMARY_RESULT, video_type="talk", items=VALID_SUMMARY_RESULT["items"][:1],
+               glossary=VALID_SUMMARY_RESULT["glossary"][:1])
     _stub_run(monkeypatch, DATA, fresh=False)
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: one)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert "Done: 1 point, 14 words, 1 glossary term, in " in capsys.readouterr().err
 
 
-def test_run_does_not_modify_claude_answer(monkeypatch):
-    answer = json.loads(json.dumps(GOOD))
+def test_run_does_not_modify_summary_result(monkeypatch):
+    result = json.loads(json.dumps(VALID_SUMMARY_RESULT))
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: answer)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: result)
     assert ytsum.main(["wjZofJX0v4M", "-q", "--max-words", "10"]) == 0  # trims and links
-    assert answer == GOOD
+    assert result == VALID_SUMMARY_RESULT
 
 
 @pytest.mark.parametrize("summary_words,expected_items", [
@@ -570,9 +584,11 @@ def test_clean_keywords_dedupes():
     assert ytsum._clean_keywords(raw) == ["ai", "machine-learning", "a"]
 
 
-def test_parse_claude_includes_keywords():
-    out = ytsum.parse_summariser_output(envelope(dict(GOOD, keywords=["Transformers", "deep learning"])))
-    assert out["keywords"] == ["transformers", "deep-learning"]
+def test_validate_summary_result_normalises_keywords():
+    payload = dict(VALID_SUMMARY_RESULT, keywords=["Transformers", "deep learning", "transformers"])
+    result = ytsum.validate_summary_result(payload)
+    assert result["keywords"] == ["transformers", "deep-learning"]
+    assert payload["keywords"] == ["Transformers", "deep learning", "transformers"]
 
 
 def test_keyword_store_roundtrip(tmp_path):
@@ -605,7 +621,7 @@ def test_cli_broken_keywords_file_is_not_overwritten(tmp_path, monkeypatch, caps
     kw_file = tmp_path / "keywords.json"
     kw_file.write_text('{"ai": 3,')
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: pytest.fail("should stop before calling claude"))
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: pytest.fail("should stop before summarising"))
     assert ytsum.main(["wjZofJX0v4M", "--keywords-file", str(kw_file)]) != 0
     assert "cannot read keywords file" in capsys.readouterr().err
     assert kw_file.read_text() == '{"ai": 3,'
@@ -637,9 +653,9 @@ def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
     kw_file.parent.mkdir()
     kw_file.write_text('{"machine-learning": 4, "physics": 1}')
     prompts = []
-    answer = dict(GOOD, keywords=["machine-learning", "transformers"])  # as run_summariser returns them: cleaned
+    result = dict(VALID_SUMMARY_RESULT, keywords=["machine-learning", "transformers"])
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "run_summariser", lambda prompt, *a, **k: prompts.append(prompt) or answer)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda prompt, *a, **k: prompts.append(prompt) or result)
     assert ytsum.main(["wjZofJX0v4M", "--keywords-file", str(kw_file)]) == 0
     out, err = capsys.readouterr()
     assert "Existing keywords (reuse where they fit): machine-learning, physics" in prompts[0]
@@ -650,14 +666,14 @@ def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
 
 def test_cli_default_keywords_file_location(monkeypatch, tmp_path):
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: dict(GOOD, keywords=["ai"]))
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: dict(VALID_SUMMARY_RESULT, keywords=["ai"]))
     assert ytsum.main(["wjZofJX0v4M", "-q"]) == 0
     assert json.loads((tmp_path / "data" / "ytsum" / "keywords.json").read_text()) == {"ai": 1}
 
 
 def test_cli_failed_run_does_not_record_keywords(monkeypatch, tmp_path):
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: dict(GOOD, keywords=["ai"]))
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: dict(VALID_SUMMARY_RESULT, keywords=["ai"]))
     bad_dir = tmp_path / "file"
     bad_dir.write_text("not a directory")
     assert ytsum.main(["wjZofJX0v4M", "-q", "--dir", str(bad_dir)]) == 1
