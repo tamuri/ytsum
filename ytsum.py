@@ -13,6 +13,7 @@ a short explanation and a timestamped link back into the video.
 import argparse
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -250,6 +251,50 @@ def cache_file_for(video_id: str) -> Path:
     return Path(base) / "ytsum" / f"{video_id}.json"
 
 
+def read_cached_transcript(path: Path) -> dict:
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise ValueError("expected a transcript object")
+
+    meta = data.get("meta")
+    if not isinstance(meta, dict) or any(
+        not isinstance(meta.get(key), str) for key in ("id", "title", "channel")
+    ):
+        raise ValueError("expected video metadata with an id, title and channel")
+
+    duration = meta.get("duration")
+    if duration is not None and (type(duration) not in (int, float) or not math.isfinite(duration)):
+        raise ValueError("expected a numeric video duration")
+    upload_date = meta.get("upload_date")
+    if upload_date is not None and not isinstance(upload_date, str):
+        raise ValueError("expected a video upload date string")
+    chapters = meta.get("chapters")
+    if chapters is not None and (
+        not isinstance(chapters, list) or any(
+            not isinstance(chapter, dict)
+            or type(chapter.get("start")) is not int
+            or not isinstance(chapter.get("title"), str)
+            for chapter in chapters
+        )
+    ):
+        raise ValueError("expected a list of chapters with integer starts and titles")
+
+    track = data.get("track")
+    if (not isinstance(track, dict) or not isinstance(track.get("lang"), str)
+            or not isinstance(track.get("auto"), bool)):
+        raise ValueError("expected a caption track with a language and an auto flag")
+
+    pieces = data.get("pieces")
+    if not isinstance(pieces, list) or not pieces:
+        raise ValueError("expected a non-empty list of caption pieces")
+    for piece in pieces:
+        if (not isinstance(piece, list) or len(piece) != 2
+                or type(piece[0]) not in (int, float) or not math.isfinite(piece[0])
+                or not isinstance(piece[1], str) or not piece[1]):
+            raise ValueError("expected each caption piece to contain a timestamp and text")
+    return data
+
+
 def get_transcript(video_id: str, use_cache: bool) -> tuple[dict, list[tuple[int, str]]]:
     """The video's data and its transcript as timestamped blocks.
 
@@ -259,11 +304,11 @@ def get_transcript(video_id: str, use_cache: bool) -> tuple[dict, list[tuple[int
     data = None
     if use_cache and cache_file.exists():
         try:
-            data = json.loads(cache_file.read_text())
+            data = read_cached_transcript(cache_file)
             say("Loading cached transcript…")
             say(f"using cached transcript {cache_file}", debug=True)
-        except (OSError, json.JSONDecodeError):
-            say("cache unreadable, refetching", debug=True)
+        except (OSError, ValueError, OverflowError) as e:
+            say(f"could not use cached transcript {cache_file}: {e}; refetching", debug=True)
     if data is None:
         data = fetch_transcript(video_id)
         try:
