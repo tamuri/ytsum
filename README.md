@@ -60,7 +60,7 @@ ytsum URL [options]
 
 | Option | Default | Notes |
 |---|---|---|
-| `-n, --max-items` | 8 | Upper bound on the number of points |
+| `-n, --max-items` | 8 | Requested maximum number of points. ytsum warns if the summariser returns more. The word target governs trimming. |
 | `--max-words N` | 10% of transcript words, between 120 and 750 | Word target including the glossary. An explicit `N` can be any integer of at least 10 |
 | `--focus TEXT` | — | Prioritise a topic, such as `--focus "commands used"` |
 | `--model MODEL` | `sonnet` | Model passed to `claude --model` |

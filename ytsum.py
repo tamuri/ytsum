@@ -887,7 +887,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Summarise a YouTube video's key points, ranked by importance, with timestamped links.",
     )
     p.add_argument("url", help="YouTube URL or 11-character video id")
-    p.add_argument("-n", "--max-items", type=int, default=8, help="maximum number of points (default 8)")
+    p.add_argument("-n", "--max-items", type=int, default=8,
+                   help="requested maximum number of points (default 8). Warns if the summariser returns more")
     p.add_argument("--max-words", type=int, default=None,
                    help=f"total word limit for the summary including the glossary (default: "
                         f"10%% of the transcript's words, at least {MIN_WORDS}; "
