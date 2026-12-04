@@ -42,7 +42,7 @@ clipped pages in a vault.
 
 The `tags` include 3–6 **topic keywords**. ytsum keeps every keyword it has used, with
 a count, in `${XDG_DATA_HOME:-~/.local/share}/ytsum/keywords.json` (or `--keywords-file`). The most-used
-ones are offered to Claude for reuse, and a new keyword is only created when none fits,
+ones are offered to the summariser for reuse, and a new keyword is only created when none fits,
 so related videos end up with the same tags. Point
 `--keywords-file` into your vault to keep the list with your notes, or edit the file to
 merge or remove keywords.
@@ -52,7 +52,7 @@ merge or remove keywords.
 - [`uv`](https://docs.astral.sh/uv/) (runs the script; Python is fetched automatically if needed)
 - [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) — keep it up to date (`brew upgrade yt-dlp`)
   - On Linux, distro packages (e.g. `apt install yt-dlp`) are often too old for YouTube and fail with "Requested format is not available". Install a current version with `uv tool install yt-dlp` (upgrade with `uv tool upgrade yt-dlp`).
-- [`claude`](https://claude.com/claude-code), logged in
+- [`claude`](https://claude.com/claude-code), the current summariser. Log in before generating summaries.
 
 ## Install
 
@@ -72,9 +72,9 @@ ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--model MOD
 | `-n, --max-items` | 8 | Upper bound on the number of points |
 | `--max-words` | 10% of transcript | Total words, glossary included. Default is 10% of the transcript's words, at least 120 and at most 750. A value given here (10 or more) replaces the default and may be above 750 |
 | `--focus` | — | Replace the automatic "what matters here" guess, e.g. `--focus "commands used"` |
-| `--model` | `sonnet` | Passed to `claude --model` |
+| `--model` | `sonnet` | Model for the summariser. Currently passed to `claude --model` |
 | `--dir` | — | Save to `DIR/<video title>.md` instead of printing; prints the path. Characters that are invalid in filenames or break Obsidian links (`/\:*?"<>\|#^[]`) are removed, spaces are kept, and an existing file is never overwritten (`Title (2).md` instead) |
-| `--transcript-only` | | Print the cleaned, timestamped transcript (no `claude` call) |
+| `--transcript-only` | | Print the cleaned, timestamped transcript and exit |
 | `--no-cache` | | Download the transcript again instead of using the cached copy. Transcripts are cached in `${XDG_CACHE_HOME:-~/.cache}/ytsum/` |
 | `--keywords-file` | `${XDG_DATA_HOME:-~/.local/share}/ytsum/keywords.json` | Keywords used so far (with counts), offered for reuse and updated after each successful run |
 | `-q, --quiet` | | Hide the progress lines (`Fetching video information…`, …) that are written to stderr; errors still show |
@@ -85,17 +85,19 @@ Exit codes: 0 success, 1 failure (the message on stderr says why), 2 invalid com
 ## How it works
 
 1. `yt-dlp -J` fetches metadata (title, duration, chapters, caption list).
-2. Picks a caption track: English if the video has it (human subs, then original English
-   auto captions) → the same in the video's own language → any other original auto
-   captions → any human subs → any auto captions (machine-translated captions are a last
-   resort; Claude translates better).
+2. Prefers English captions (human subs, then original auto captions), followed by the
+   same options in the video's own language. It then tries any original auto captions,
+   any human subs and finally any remaining auto captions. Machine-translated captions
+   come last to favour the original wording.
 3. Downloads the track as json3, merges it into ~20–35 s blocks tagged `[t=SECONDS]`.
-4. `claude -p --json-schema … --tools ""` returns ranked items with `start_seconds`.
-   It runs with no tools, in an empty directory, and the transcript is treated as untrusted data.
-   An unusable answer is retried once.
-5. The script checks the length: Claude aims for N words; anything over 1.5×N loses its
-   lowest-ranked points. Finally the script snaps timestamps to real block starts and
-   builds the links.
+4. The summariser returns ranked points with timestamps. ytsum validates the response and
+   retries once if the response is unusable.
+5. The prompt gives the summariser a word target. If the summary exceeds 1.5× that target,
+   ytsum can drop lower-ranked points while keeping the top point. It then snaps timestamps
+   to transcript block starts and builds the links.
+
+The current integration runs `claude -p --json-schema … --tools ""` in an empty directory.
+The prompt treats the transcript as untrusted data.
 
 ## Tests
 
