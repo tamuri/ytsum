@@ -2,6 +2,8 @@ import json
 import re
 import sys
 from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import Mock
 
 import pytest
 
@@ -161,6 +163,33 @@ def test_parse_claude_structured():
 def test_parse_claude_rejects(bad):
     with pytest.raises(ValueError):
         ytsum.parse_claude_output(bad)
+
+
+@pytest.mark.parametrize("bad", [
+    "[]",
+    envelope(dict(GOOD, items=[dict(GOOD["items"][0], start_seconds="372")])),
+])
+def test_call_claude_recovers_on_retry(monkeypatch, bad):
+    run = Mock(side_effect=[
+        CompletedProcess("claude", 0, stdout=bad),
+        CompletedProcess("claude", 0, stdout=envelope(GOOD)),
+    ])
+    monkeypatch.setattr(ytsum, "run", run)
+
+    assert ytsum.call_claude("prompt", "sonnet", max_items=2) == GOOD
+    assert run.call_count == 2
+
+
+def test_call_claude_reports_last_error_after_retry(monkeypatch):
+    run = Mock(side_effect=[
+        CompletedProcess("claude", 0, stdout="[]"),
+        CompletedProcess("claude", 0, stdout=envelope(dict(GOOD, keywords=[123]))),
+    ])
+    monkeypatch.setattr(ytsum, "run", run)
+
+    with pytest.raises(ytsum.YtsumError, match=r"summarisation failed: .*structured_output\.keywords"):
+        ytsum.call_claude("prompt", "sonnet", max_items=2)
+    assert run.call_count == 2
 
 
 # --- word limit and timestamps -----------------------------------------------
@@ -437,7 +466,7 @@ def test_progress_verbose_adds_debug_lines(monkeypatch, capsys):
     assert "word limit: 120" in capsys.readouterr().err
 
 
-def test_transcript_cache(monkeypatch, capsys):
+def test_transcript_cache(monkeypatch):
     fetches = []
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a: fetches.append(a) or DATA)
     assert ytsum.get_transcript("wjZofJX0v4M", use_cache=True)[0] == DATA   # downloads and caches
@@ -445,9 +474,28 @@ def test_transcript_cache(monkeypatch, capsys):
     assert len(fetches) == 1
     ytsum.get_transcript("wjZofJX0v4M", use_cache=False)                    # --no-cache downloads again
     assert len(fetches) == 2
-    ytsum.cache_file_for("wjZofJX0v4M").write_text("not json")
-    ytsum.get_transcript("wjZofJX0v4M", use_cache=True)                     # unreadable cache is refetched
-    assert len(fetches) == 3
+
+
+@pytest.mark.parametrize("content", [
+    "not json",
+    "{}",
+    json.dumps(dict(DATA, meta=dict(DATA["meta"], chapters=[{"title": "Intro"}]))),
+    json.dumps(dict(DATA, track={"lang": "en", "auto": "false"})),
+    json.dumps(dict(DATA, pieces=[["0", "hello"]])),
+])
+def test_invalid_transcript_cache_is_replaced(monkeypatch, content):
+    video_id = DATA["meta"]["id"]
+    cache = ytsum.cache_file_for(video_id)
+    cache.parent.mkdir(parents=True)
+    cache.write_text(content)
+    fetch = Mock(return_value=DATA)
+    monkeypatch.setattr(ytsum, "fetch_transcript", fetch)
+
+    expected = (DATA, [(0, "hello there."), (30, "general remarks.")])
+    assert ytsum.get_transcript(video_id, use_cache=True) == expected
+    assert json.loads(cache.read_text()) == DATA
+    assert ytsum.get_transcript(video_id, use_cache=True) == expected
+    fetch.assert_called_once_with(video_id)
 
 
 def test_progress_quiet(monkeypatch, capsys):
