@@ -169,6 +169,7 @@ def test_parse_summariser_output_rejects_invalid_response(bad):
     summariser_response(dict(VALID_SUMMARY_RESULT, items=[dict(VALID_SUMMARY_RESULT["items"][0], start_seconds="372")])),
 ])
 def test_run_summariser_recovers_on_retry(monkeypatch, bad):
+    monkeypatch.setattr(ytsum.shutil, "which", lambda tool: "/bin/" + tool)
     run = Mock(side_effect=[
         CompletedProcess("summariser", 0, stdout=bad),
         CompletedProcess("summariser", 0, stdout=summariser_response(VALID_SUMMARY_RESULT)),
@@ -180,6 +181,7 @@ def test_run_summariser_recovers_on_retry(monkeypatch, bad):
 
 
 def test_run_summariser_reports_last_error_after_retry(monkeypatch):
+    monkeypatch.setattr(ytsum.shutil, "which", lambda tool: "/bin/" + tool)
     run = Mock(side_effect=[
         CompletedProcess("summariser", 0, stdout="[]"),
         CompletedProcess("summariser", 0, stdout=summariser_response(dict(VALID_SUMMARY_RESULT, keywords=[123]))),
@@ -189,6 +191,12 @@ def test_run_summariser_reports_last_error_after_retry(monkeypatch):
     with pytest.raises(ytsum.YtsumError, match=r"summarisation failed: .*structured_output: keywords"):
         ytsum.run_summariser("prompt", "test-model", max_items=2)
     assert run.call_count == 2
+
+
+def test_run_summariser_reports_missing_claude(monkeypatch):
+    monkeypatch.setattr(ytsum.shutil, "which", lambda _: None)
+    with pytest.raises(ytsum.YtsumError, match="missing required tool: claude"):
+        ytsum.run_summariser("prompt", "test-model", max_items=2)
 
 
 @pytest.mark.parametrize("payload, field", [
@@ -362,7 +370,6 @@ def test_cli_dir_saves_file(tmp_path, monkeypatch, capsys):
                          title="A: B | C?"),
             "track": {"key": "en", "auto": False, "lang": "en"},
             "pieces": [[0.0, "hello."], [30.0, "world."]]}
-    monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: VALID_SUMMARY_RESULT)
     assert ytsum.main(["wjZofJX0v4M", "--dir", str(tmp_path)]) == 0
@@ -382,9 +389,10 @@ def test_cli_bad_url_exit_code(capsys):
     assert "not a recognisable" in capsys.readouterr().err
 
 
-def test_cli_missing_dependency(monkeypatch):
+def test_cli_missing_yt_dlp_for_uncached_transcript(monkeypatch, capsys):
     monkeypatch.setattr(ytsum.shutil, "which", lambda _: None)
-    assert ytsum.main(["wjZofJX0v4M"]) == 1
+    assert ytsum.main(["wjZofJX0v4M", "--transcript-only"]) == 1
+    assert "missing required tool: yt-dlp" in capsys.readouterr().err
 
 
 def done_stats(err: str) -> tuple[int, int]:
@@ -400,7 +408,6 @@ def test_cli_default_word_limit_scales_with_transcript(monkeypatch, capsys):
             "track": {"key": "en", "auto": False, "lang": "en"},
             "pieces": [[float(n), " ".join(["w"] * 100)] for n in range(25)]}  # 2,500 words -> 250
     summarise = Mock(return_value=long_items)
-    monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
     monkeypatch.setattr(ytsum, "run_summariser", summarise)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
@@ -423,7 +430,6 @@ def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
     data = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
             "track": {"key": "en", "auto": False, "lang": "en"},
             "pieces": [[float(n), " ".join(["w"] * 1000)] for n in range(30)]}  # 30,000 words
-    monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: big)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
@@ -435,7 +441,6 @@ def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
 # Progress and cache
 
 def _stub_run(monkeypatch, data, fresh: bool):
-    monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: VALID_SUMMARY_RESULT)
     if fresh:
         def fake_fetch(*a, **k):
@@ -474,8 +479,9 @@ def test_progress_cached(monkeypatch, capsys):
     assert capsys.readouterr().err.splitlines()[:2] == ["Loading cached transcript…", SUMMARISING]
 
 
-def test_progress_transcript_only_cached(monkeypatch, capsys):
+def test_cached_transcript_only_works_without_external_tools(monkeypatch, capsys):
     _stub_run(monkeypatch, DATA, fresh=False)
+    monkeypatch.setattr(ytsum.shutil, "which", lambda _: None)
     assert ytsum.main(["wjZofJX0v4M", "--transcript-only"]) == 0
     out, err = capsys.readouterr()
     assert err == "Loading cached transcript…\n"

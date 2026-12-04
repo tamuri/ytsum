@@ -42,7 +42,7 @@ to keep the vocabulary in your vault. Edit the file to merge or remove keywords.
 ## Requirements
 
 - [`uv`](https://docs.astral.sh/uv/) (runs the script; Python is fetched automatically if needed)
-- [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) — keep it up to date (`brew upgrade yt-dlp`)
+- [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) is needed to download or refresh transcripts. Keep it up to date (`brew upgrade yt-dlp`).
   - On Linux, distro packages (e.g. `apt install yt-dlp`) are often too old for YouTube and fail with "Requested format is not available". Install a current version with `uv tool install yt-dlp` (upgrade with `uv tool upgrade yt-dlp`).
 - [`claude`](https://claude.com/claude-code), the current summariser. Log in before generating summaries.
 

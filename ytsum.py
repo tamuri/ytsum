@@ -57,6 +57,16 @@ def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
+def require_tool(tool: str) -> None:
+    if shutil.which(tool):
+        return
+    hints = {
+        "yt-dlp": "brew install yt-dlp  (or: pipx install yt-dlp)",
+        "claude": "see https://claude.com/claude-code",
+    }
+    raise YtsumError(f"missing required tool: {tool}\n  {tool}: {hints[tool]}")
+
+
 def _last_line(s: str) -> str:
     lines = [l for l in (s or "").strip().splitlines() if l.strip()]
     return lines[-1] if lines else ""
@@ -225,6 +235,7 @@ def fetch_transcript(video_id: str) -> Transcript:
 
     Returns {"meta": {...}, "track": {...}, "pieces": [(start_seconds, text), ...]}.
     """
+    require_tool("yt-dlp")
     url = f"https://www.youtube.com/watch?v={video_id}"
     with tempfile.TemporaryDirectory(prefix="ytsum-") as tmp:
         tmpdir = Path(tmp)
@@ -637,6 +648,7 @@ def _clean_keywords(raw: list[str]) -> list[str]:
 
 
 def run_summariser(prompt: str, model: str, max_items: int) -> SummaryResult:
+    require_tool("claude")
     cmd = [
         "claude", "-p",
         "--model", model,
@@ -853,16 +865,6 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def require(*tools: str) -> None:
-    missing = [t for t in tools if not shutil.which(t)]
-    if missing:
-        hints = {"yt-dlp": "brew install yt-dlp  (or: pipx install yt-dlp)",
-                 "claude": "see https://claude.com/claude-code"}
-        msg = "missing required tool(s): " + ", ".join(missing)
-        msg += "".join(f"\n  {t}: {hints.get(t, '')}" for t in missing)
-        raise YtsumError(msg)
-
-
 def check_args(args: argparse.Namespace) -> None:
     if args.max_items < 1:
         raise YtsumError("--max-items must be at least 1")
@@ -930,7 +932,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         check_args(args)
         video_id = parse_video_id(args.url)
-        require("yt-dlp", *([] if args.transcript_only else ["claude"]))
 
         data, blocks = get_transcript(video_id, use_cache=not args.no_cache)
         if args.transcript_only:
