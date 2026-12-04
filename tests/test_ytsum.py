@@ -528,6 +528,49 @@ def test_progress_fresh_download(stub_fresh_run, capsys):
     assert "<transcript>\n[t=0] hello there.\n[t=30] general remarks.\n</transcript>" in prompt
 
 
+@pytest.mark.parametrize("payload,detail", [
+    ("not JSON", "Expecting value"),
+    ("[]", "expected a video information object"),
+    ('{"duration": "unknown"}', "expected a numeric video duration"),
+])
+def test_cli_reports_invalid_video_information(stub_fresh_run, monkeypatch, capsys, payload, detail):
+    run = Mock(return_value=CompletedProcess("yt-dlp", 0, stdout=payload))
+    monkeypatch.setattr(ytsum, "run", run)
+
+    assert ytsum.main([META["id"], "--transcript-only", "-q"]) == 1
+    out, err = capsys.readouterr()
+    assert not out
+    assert err.startswith("ytsum: invalid yt-dlp video information:")
+    assert detail in err
+    run.assert_called_once()
+
+
+@pytest.mark.parametrize("payload,detail", [
+    ("not JSON", "Expecting value"),
+    ('{"events": {}}', "expected a list of caption events"),
+    ('{"events": [{"tStartMs": NaN, "segs": [{"utf8": "hello"}]}]}',
+     "expected a finite caption timestamp"),
+])
+def test_cli_reports_invalid_captions(stub_fresh_run, monkeypatch, capsys, payload, detail):
+    fresh_run = ytsum.run
+
+    def run_with_bad_captions(cmd):
+        result = fresh_run(cmd)
+        if "-o" in cmd:
+            output_stem = Path(cmd[cmd.index("-o") + 1])
+            output_stem.with_suffix(".en.json3").write_text(payload)
+        return result
+
+    monkeypatch.setattr(ytsum, "run", run_with_bad_captions)
+
+    assert ytsum.main([META["id"], "--transcript-only", "-q"]) == 1
+    out, err = capsys.readouterr()
+    assert not out
+    assert err.startswith("ytsum: invalid caption track 'en':")
+    assert detail in err
+    assert not ytsum.cache_file_for(META["id"]).exists()
+
+
 @pytest.mark.parametrize("has_cookies", [False, True])
 def test_yt_dlp_uses_cookies_beside_script(stub_fresh_run, monkeypatch, tmp_path, has_cookies):
     script_dir = tmp_path / "script"

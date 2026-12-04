@@ -180,10 +180,16 @@ _TAG_RE = re.compile(r"\[(?:[A-Za-z ]{1,20})\]")  # [Music], [Applause], ...
 _WS_RE = re.compile(r"\s+")
 
 
-def parse_json3(data: dict) -> list[tuple[float, str]]:
+def parse_json3(data: object) -> list[tuple[float, str]]:
     """Turn a YouTube json3 caption file into [(start_seconds, text), ...]."""
+    if not isinstance(data, dict):
+        raise ValueError("expected a caption object")
+    events = data.get("events", [])
+    if not isinstance(events, list):
+        raise ValueError("expected a list of caption events")
+
     pieces: list[tuple[float, str]] = []
-    for ev in data.get("events", []):
+    for ev in events:
         segs = ev.get("segs")
         if not segs:
             continue
@@ -192,7 +198,10 @@ def parse_json3(data: dict) -> list[tuple[float, str]]:
         text = _WS_RE.sub(" ", text).strip()
         if not text:
             continue
-        pieces.append((ev.get("tStartMs", 0) / 1000.0, text))
+        start = ev.get("tStartMs", 0) / 1000.0
+        if not math.isfinite(start):
+            raise ValueError("expected a finite caption timestamp")
+        pieces.append((start, text))
     pieces.sort(key=lambda p: p[0])
     return pieces
 
@@ -238,29 +247,32 @@ def fetch_transcript(video_id: str) -> Transcript:
         proc = run([*yt_dlp, "-J", "--no-playlist", url])
         if proc.returncode != 0:
             raise YtsumError(f"yt-dlp failed: {_last_line(proc.stderr)}")
-        info_path = tmpdir / "info.json"
-        info_path.write_text(proc.stdout)
-        info = json.loads(proc.stdout)
-
-        meta: VideoMetadata = {
-            "id": info.get("id", video_id),
-            "title": info.get("title") or "",
-            "channel": info.get("channel") or info.get("uploader") or "",
-            "duration": info.get("duration"),
-            "upload_date": info.get("upload_date"),  # YYYYMMDD
-            "chapters": [
-                {"start": int(c.get("start_time") or 0), "title": c.get("title") or ""}
-                for c in (info.get("chapters") or [])
-            ],
-        }
-
-        choice = choose_track(info)
+        try:
+            info = json.loads(proc.stdout)
+            if not isinstance(info, dict):
+                raise ValueError("expected a video information object")
+            meta = validate_video_metadata({
+                "id": info.get("id", video_id),
+                "title": info.get("title") or "",
+                "channel": info.get("channel") or info.get("uploader") or "",
+                "duration": info.get("duration"),
+                "upload_date": info.get("upload_date"),  # YYYYMMDD
+                "chapters": [
+                    {"start": int(c.get("start_time") or 0), "title": c.get("title") or ""}
+                    for c in (info.get("chapters") or [])
+                ],
+            })
+            choice = choose_track(info)
+        except (AttributeError, TypeError, ValueError, OverflowError) as e:
+            raise YtsumError(f"invalid yt-dlp video information: {e}") from None
         if choice is None:
             raise YtsumError("this video has no captions or auto-generated transcript")
         key, is_auto = choice
         logger.info(f'"{meta["title"]}" ({fmt_time(meta["duration"])})')
         logger.info(f"Downloading transcript ({key}, {'auto-generated' if is_auto else 'human-written'})…")
 
+        info_path = tmpdir / "info.json"
+        info_path.write_text(proc.stdout)
         sub_flag = "--write-auto-subs" if is_auto else "--write-subs"
         proc = run([
             *yt_dlp, "--load-info-json", str(info_path),
@@ -271,7 +283,12 @@ def fetch_transcript(video_id: str) -> Transcript:
         if proc.returncode != 0 or not files:
             raise YtsumError(
                 f"could not download caption track {key!r}: {_last_line(proc.stderr) or 'no file produced'}")
-        pieces = parse_json3(json.loads(files[0].read_text()))
+        try:
+            pieces = parse_json3(json.loads(files[0].read_text()))
+        except OSError as e:
+            raise YtsumError(f"could not read caption track {key!r}: {e.strerror}") from None
+        except (AttributeError, TypeError, ValueError, OverflowError) as e:
+            raise YtsumError(f"invalid caption track {key!r}: {e}") from None
 
     if not pieces:
         raise YtsumError("caption track was empty")
@@ -288,12 +305,7 @@ def cache_file_for(video_id: str) -> Path:
     return Path(base) / "ytsum" / f"{video_id}.json"
 
 
-def read_cached_transcript(path: Path) -> Transcript:
-    data = json.loads(path.read_text())
-    if not isinstance(data, dict):
-        raise ValueError("expected a transcript object")
-
-    meta = data.get("meta")
+def validate_video_metadata(meta: object) -> VideoMetadata:
     if not isinstance(meta, dict) or any(
         not isinstance(meta.get(key), str) for key in ("id", "title", "channel")
     ):
@@ -315,7 +327,15 @@ def read_cached_transcript(path: Path) -> Transcript:
         )
     ):
         raise ValueError("expected a list of chapters with integer starts and titles")
+    return cast(VideoMetadata, meta)
 
+
+def read_cached_transcript(path: Path) -> Transcript:
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise ValueError("expected a transcript object")
+
+    validate_video_metadata(data.get("meta"))
     track = data.get("track")
     if (not isinstance(track, dict) or not isinstance(track.get("lang"), str)
             or not isinstance(track.get("auto"), bool)):
@@ -340,21 +360,24 @@ def get_transcript(video_id: str, use_cache: bool) -> Transcript:
     Reads the cache when use_cache is set; anything downloaded is (re)written to the cache.
     """
     cache_file = cache_file_for(video_id)
-    data = None
-    if use_cache and cache_file.exists():
+    if use_cache:
         try:
             data = read_cached_transcript(cache_file)
-            logger.info("Loading cached transcript…")
-            logger.debug(f"using cached transcript {cache_file}")
+        except FileNotFoundError:
+            pass
         except (OSError, ValueError, OverflowError) as e:
             logger.debug(f"could not use cached transcript {cache_file}: {e}; refetching")
-    if data is None:
-        data = fetch_transcript(video_id)
-        try:
-            cache_file.parent.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(json.dumps(data))
-        except OSError as e:
-            logger.debug(f"could not write cache: {e}")
+        else:
+            logger.info("Loading cached transcript…")
+            logger.debug(f"using cached transcript {cache_file}")
+            return data
+
+    data = fetch_transcript(video_id)
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text(json.dumps(data))
+    except OSError as e:
+        logger.debug(f"could not write cache: {e}")
     return data
 
 
