@@ -366,10 +366,10 @@ def test_save_output_never_overwrites(tmp_path):
 
 
 def test_cli_dir_saves_file(tmp_path, monkeypatch, capsys):
-    data = {"meta": dict(META, upload_date="20240401", language="en", chapters=[],
+    data = {"meta": dict(META, upload_date="20240401", chapters=[],
                          title="A: B | C?"),
-            "track": {"key": "en", "auto": False, "lang": "en"},
-            "pieces": [(0.0, "hello."), (30.0, "world.")]}
+            "track": {"auto": False, "lang": "en"},
+            "blocks": [(0, "hello."), (30, "world.")]}
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: VALID_SUMMARY_RESULT)
     assert ytsum.main(["wjZofJX0v4M", "--dir", str(tmp_path)]) == 0
@@ -406,9 +406,9 @@ def done_stats(err: str) -> tuple[int, int]:
 def test_cli_default_word_limit_scales_with_transcript(monkeypatch, capsys):
     long_items = {"video_type": "talk", "keywords": [], "glossary": [{"term": "x", "definition": " ".join(["d"] * 20)}],
                   "items": [item(5, 60, n) for n in range(6)]}  # 390 words + glossary
-    data = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
-            "track": {"key": "en", "auto": False, "lang": "en"},
-            "pieces": [(float(n), " ".join(["w"] * 100)) for n in range(25)]}  # 2,500 words -> 250
+    data = {"meta": META,
+            "track": {"auto": False, "lang": "en"},
+            "blocks": [(0, " ".join(["w"] * 2500))]}
     summarise = Mock(return_value=long_items)
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
     monkeypatch.setattr(ytsum, "run_summariser", summarise)
@@ -429,9 +429,9 @@ def test_cli_help_renders(capsys):
 
 def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
     big = {"video_type": "talk", "keywords": [], "glossary": [], "items": [item(5, 295, n) for n in range(5)]}  # 1,500 words
-    data = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
-            "track": {"key": "en", "auto": False, "lang": "en"},
-            "pieces": [(float(n), " ".join(["w"] * 1000)) for n in range(30)]}  # 30,000 words
+    data = {"meta": META,
+            "track": {"auto": False, "lang": "en"},
+            "blocks": [(0, " ".join(["w"] * 30000))]}
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: big)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
@@ -442,9 +442,9 @@ def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
 
 # Progress and cache
 
-DATA = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
-        "track": {"key": "en", "auto": False, "lang": "en"},
-        "pieces": [(0.0, "hello there."), (30.0, "general remarks.")]}
+DATA = {"meta": dict(META, upload_date=None, chapters=[]),
+        "track": {"auto": False, "lang": "en"},
+        "blocks": [(0, "hello there."), (30, "general remarks.")]}
 
 
 def _stub_cached_run(monkeypatch):
@@ -573,9 +573,9 @@ def test_transcript_cache(monkeypatch):
     fetch = Mock(return_value=DATA)
     monkeypatch.setattr(ytsum, "fetch_transcript", fetch)
     fresh = ytsum.get_transcript(video_id, use_cache=True)
-    assert fresh[0] == DATA
+    assert fresh == DATA
     cached_json = json.loads(ytsum.cache_file_for(video_id).read_text())
-    assert cached_json["pieces"] == [[0.0, "hello there."], [30.0, "general remarks."]]
+    assert cached_json["blocks"] == [[0, "hello there."], [30, "general remarks."]]
     assert ytsum.get_transcript(video_id, use_cache=True) == fresh
     fetch.assert_called_once_with(video_id)
     ytsum.get_transcript(video_id, use_cache=False)
@@ -587,7 +587,7 @@ def test_transcript_cache(monkeypatch):
     "{}",
     json.dumps(dict(DATA, meta=dict(DATA["meta"], chapters=[{"title": "Intro"}]))),
     json.dumps(dict(DATA, track={"lang": "en", "auto": "false"})),
-    json.dumps(dict(DATA, pieces=[["0", "hello"]])),
+    json.dumps(dict(DATA, blocks=[["0", "hello"]])),
 ])
 def test_invalid_transcript_cache_is_replaced(monkeypatch, content):
     video_id = DATA["meta"]["id"]
@@ -597,9 +597,8 @@ def test_invalid_transcript_cache_is_replaced(monkeypatch, content):
     fetch = Mock(return_value=DATA)
     monkeypatch.setattr(ytsum, "fetch_transcript", fetch)
 
-    expected = (DATA, [(0, "hello there."), (30, "general remarks.")])
-    assert ytsum.get_transcript(video_id, use_cache=True) == expected
-    assert ytsum.get_transcript(video_id, use_cache=True) == expected
+    assert ytsum.get_transcript(video_id, use_cache=True) == DATA
+    assert ytsum.get_transcript(video_id, use_cache=True) == DATA
     fetch.assert_called_once_with(video_id)
 
 
@@ -724,11 +723,10 @@ def test_vocab_for_prompt_keeps_most_used(monkeypatch):
 
 
 def test_build_prompt_lists_known_keywords():
-    blocks = [(0, "hello")]
-    p = ytsum.build_prompt(DATA, blocks, max_items=3, word_budget=100, focus=None,
+    p = ytsum.build_prompt(DATA, max_items=3, word_budget=100, focus=None,
                            known_keywords=["ai", "physics"])
     assert "Existing keywords (reuse where they fit): ai, physics" in p
-    p = ytsum.build_prompt(DATA, blocks, max_items=3, word_budget=100, focus=None)
+    p = ytsum.build_prompt(DATA, max_items=3, word_budget=100, focus=None)
     assert "Existing keywords: none yet" in p
 
 

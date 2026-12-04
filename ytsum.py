@@ -131,7 +131,6 @@ class _OptionalVideoMetadata(TypedDict, total=False):
     duration: float | None
     upload_date: str | None
     chapters: list[Chapter] | None
-    language: object
 
 
 class VideoMetadata(_OptionalVideoMetadata):
@@ -140,11 +139,7 @@ class VideoMetadata(_OptionalVideoMetadata):
     channel: str
 
 
-class _OptionalCaptionTrack(TypedDict, total=False):
-    key: object
-
-
-class CaptionTrack(_OptionalCaptionTrack):
+class CaptionTrack(TypedDict):
     lang: str
     auto: bool
 
@@ -152,7 +147,7 @@ class CaptionTrack(_OptionalCaptionTrack):
 class Transcript(TypedDict):
     meta: VideoMetadata
     track: CaptionTrack
-    pieces: Sequence[tuple[float, str]]
+    blocks: list[tuple[int, str]]
 
 
 def choose_track(meta: dict) -> tuple[str, bool] | None:
@@ -229,10 +224,7 @@ def format_transcript(blocks: list[tuple[int, str]]) -> str:
 
 
 def fetch_transcript(video_id: str) -> Transcript:
-    """Download metadata and captions.
-
-    Returns {"meta": {...}, "track": {...}, "pieces": [(start_seconds, text), ...]}.
-    """
+    """Download metadata and captions and merge the captions into blocks."""
     require_tool("yt-dlp")
     yt_dlp = ["yt-dlp", "--skip-download", "--no-warnings"]
     cookies_file = Path(__file__).resolve().with_name("cookies.txt")
@@ -256,7 +248,6 @@ def fetch_transcript(video_id: str) -> Transcript:
             "channel": info.get("channel") or info.get("uploader") or "",
             "duration": info.get("duration"),
             "upload_date": info.get("upload_date"),  # YYYYMMDD
-            "language": info.get("language"),
             "chapters": [
                 {"start": int(c.get("start_time") or 0), "title": c.get("title") or ""}
                 for c in (info.get("chapters") or [])
@@ -287,8 +278,8 @@ def fetch_transcript(video_id: str) -> Transcript:
 
     return {
         "meta": meta,
-        "track": {"key": key, "auto": is_auto, "lang": key.removesuffix("-orig").split("-")[0]},
-        "pieces": pieces,
+        "track": {"auto": is_auto, "lang": key.split("-")[0]},
+        "blocks": make_blocks(pieces),
     }
 
 
@@ -330,22 +321,21 @@ def read_cached_transcript(path: Path) -> Transcript:
             or not isinstance(track.get("auto"), bool)):
         raise ValueError("expected a caption track with a language and an auto flag")
 
-    raw_pieces = data.get("pieces")
-    if not isinstance(raw_pieces, list) or not raw_pieces:
-        raise ValueError("expected a non-empty list of caption pieces")
-    pieces: list[tuple[float, str]] = []
-    for piece in raw_pieces:
-        if (not isinstance(piece, list) or len(piece) != 2
-                or type(piece[0]) not in (int, float) or not math.isfinite(piece[0])
-                or not isinstance(piece[1], str) or not piece[1]):
-            raise ValueError("expected each caption piece to contain a timestamp and text")
-        pieces.append((piece[0], piece[1]))
-    data["pieces"] = pieces
+    raw_blocks = data.get("blocks")
+    if not isinstance(raw_blocks, list) or not raw_blocks:
+        raise ValueError("expected a non-empty list of transcript blocks")
+    blocks: list[tuple[int, str]] = []
+    for block in raw_blocks:
+        if (not isinstance(block, list) or len(block) != 2 or type(block[0]) is not int
+                or not isinstance(block[1], str) or not block[1]):
+            raise ValueError("expected each block to contain an integer timestamp and text")
+        blocks.append((block[0], block[1]))
+    data["blocks"] = blocks
     return cast(Transcript, data)
 
 
-def get_transcript(video_id: str, use_cache: bool) -> tuple[Transcript, list[tuple[int, str]]]:
-    """The video's data and its transcript as timestamped blocks.
+def get_transcript(video_id: str, use_cache: bool) -> Transcript:
+    """Return the video's metadata, caption track and timestamped blocks.
 
     Reads the cache when use_cache is set; anything downloaded is (re)written to the cache.
     """
@@ -365,7 +355,7 @@ def get_transcript(video_id: str, use_cache: bool) -> tuple[Transcript, list[tup
             cache_file.write_text(json.dumps(data))
         except OSError as e:
             logger.debug(f"could not write cache: {e}")
-    return data, make_blocks(data["pieces"])
+    return data
 
 
 # --------------------------------------------------------------------------
@@ -574,10 +564,10 @@ def output_schema(max_items: int) -> dict:
     })
 
 
-def build_prompt(data: Transcript, blocks: list[tuple[int, str]], *, max_items: int,
+def build_prompt(transcript: Transcript, *, max_items: int,
                  word_budget: int, focus: str | None,
                  known_keywords: Sequence[str] = ()) -> str:
-    meta, track = data["meta"], data["track"]
+    meta, track = transcript["meta"], transcript["track"]
     lines = [
         f"Title: {meta['title']}",
         f"Channel: {meta['channel']}",
@@ -597,7 +587,7 @@ def build_prompt(data: Transcript, blocks: list[tuple[int, str]], *, max_items: 
         lines.append("Existing keywords (reuse where they fit): " + ", ".join(known_keywords))
     else:
         lines.append("Existing keywords: none yet")
-    lines += ["", "<transcript>", format_transcript(blocks), "</transcript>"]
+    lines += ["", "<transcript>", format_transcript(transcript["blocks"]), "</transcript>"]
     return "\n".join(lines)
 
 
@@ -723,17 +713,17 @@ def snap_timestamp(t: int, block_starts: list[int]) -> int:
     return max((s for s in block_starts if s <= t), default=0)
 
 
-def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, int], *, max_items: int,
+def summarise(transcript: Transcript, vocab: dict[str, int], *, max_items: int,
               max_words: int | None, focus: str | None, model: str) -> VideoSummary:
     """Generate a summary, apply the word limit and align timestamps to transcript blocks."""
-    meta = data["meta"]
+    blocks = transcript["blocks"]
     transcript_words = sum(len(text.split()) for _, text in blocks)
     if max_words is None:
         max_words = default_word_limit(transcript_words)
         logger.debug(f"word limit: {max_words} ({WORDS_FRACTION:.0%} of {transcript_words} transcript words, "
                      f"min {MIN_WORDS}, max {MAX_DEFAULT_WORDS})")
 
-    prompt = build_prompt(data, blocks, max_items=max_items, word_budget=max_words, focus=focus,
+    prompt = build_prompt(transcript, max_items=max_items, word_budget=max_words, focus=focus,
                           known_keywords=vocab_for_prompt(vocab))
     logger.info(f"Summarising ({model}): {transcript_words:,} transcript words, limit {max_words} words…")
     result = run_summariser(prompt, model, max_items)
@@ -756,7 +746,7 @@ def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, 
         for item in items
     ]
 
-    return {"meta": meta, "video_type": result["video_type"], "items": items, "glossary": glossary,
+    return {"meta": transcript["meta"], "video_type": result["video_type"], "items": items, "glossary": glossary,
             "keywords": result["keywords"]}
 
 
@@ -947,16 +937,16 @@ def main(argv: list[str] | None = None) -> int:
         check_args(args)
         video_id = parse_video_id(args.url)
 
-        data, blocks = get_transcript(video_id, use_cache=not args.no_cache)
+        transcript = get_transcript(video_id, use_cache=not args.no_cache)
         if args.transcript_only:
-            sys.stdout.write(format_transcript(blocks) + "\n")
+            sys.stdout.write(format_transcript(transcript["blocks"]) + "\n")
             return 0
 
         keywords_file = (args.keywords_file or default_keywords_file()).expanduser()
         vocab = load_keywords(keywords_file)
         logger.debug(f"keyword vocabulary: {len(vocab)} keywords from {keywords_file}")
 
-        summary = summarise(data, blocks, vocab, max_items=args.max_items, max_words=args.max_words,
+        summary = summarise(transcript, vocab, max_items=args.max_items, max_words=args.max_words,
                             focus=args.focus, model=args.model)
         write_output(summary, args.dir)
         # Record keywords only once the output exists, so failed runs don't grow the vocabulary.
