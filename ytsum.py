@@ -202,20 +202,20 @@ def make_blocks(
 ) -> list[tuple[int, str]]:
     """Merge caption pieces into ~20-35s blocks, breaking at sentence ends where possible."""
     blocks: list[tuple[int, str]] = []
-    start: float | None = None
+    start = 0.0
     buf: list[str] = []
     for timestamp, text in pieces:
         t = cast(float, timestamp)
-        if start is not None and buf:
+        if buf:
             elapsed = t - start
             sentence_end = buf[-1].rstrip().endswith((".", "?", "!", "…"))
             if elapsed >= hard_secs or (elapsed >= soft_secs and sentence_end):
                 blocks.append((int(start), " ".join(buf)))
-                start, buf = None, []
-        if start is None:
+                buf = []
+        if not buf:
             start = t
         buf.append(cast(str, text))
-    if buf and start is not None:
+    if buf:
         blocks.append((int(start), " ".join(buf)))
     return blocks
 
@@ -906,7 +906,7 @@ def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, 
     if total > allowed:
         say(f"Summary is {total} words, more than 150% of the {max_words}-word limit; "
             f"dropping the lowest-ranked points")
-    items, glossary = enforce_word_limit(items, allowed, glossary)
+        items, glossary = enforce_word_limit(items, allowed, glossary)
 
     starts = [t for t, _ in blocks]
     linked = []
