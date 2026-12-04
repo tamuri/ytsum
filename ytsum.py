@@ -21,8 +21,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
+from typing import TypedDict, cast
 from urllib.parse import parse_qs, urlparse
 
 # Default word limit: a share of the transcript's length, within [MIN_WORDS, MAX_DEFAULT_WORDS].
@@ -115,6 +117,40 @@ def fmt_time(seconds: float | int | None) -> str:
 # --------------------------------------------------------------------------
 
 
+class Chapter(TypedDict):
+    start: int
+    title: str
+
+
+class _OptionalVideoMetadata(TypedDict, total=False):
+    duration: float | None
+    upload_date: str | None
+    chapters: list[Chapter] | None
+    language: object
+
+
+class VideoMetadata(_OptionalVideoMetadata):
+    id: str
+    title: str
+    channel: str
+
+
+class _OptionalCaptionTrack(TypedDict, total=False):
+    key: object
+
+
+class CaptionTrack(_OptionalCaptionTrack):
+    lang: str
+    auto: bool
+
+
+class Transcript(TypedDict):
+    meta: VideoMetadata
+    track: CaptionTrack
+    # The download yields tuples. JSON stores those pairs as lists.
+    pieces: Sequence[Sequence[float | str]]
+
+
 def choose_track(meta: dict) -> tuple[str, bool] | None:
     """Pick the best caption track. Returns (track_key, is_auto) or None.
 
@@ -163,13 +199,14 @@ def parse_json3(data: dict) -> list[tuple[float, str]]:
 
 
 def make_blocks(
-    pieces: list[tuple[float, str]], soft_secs: float = 20.0, hard_secs: float = 35.0
+    pieces: Sequence[Sequence[float | str]], soft_secs: float = 20.0, hard_secs: float = 35.0
 ) -> list[tuple[int, str]]:
     """Merge caption pieces into ~20-35s blocks, breaking at sentence ends where possible."""
     blocks: list[tuple[int, str]] = []
     start: float | None = None
     buf: list[str] = []
-    for t, text in pieces:
+    for timestamp, text in pieces:
+        t = cast(float, timestamp)
         if start is not None and buf:
             elapsed = t - start
             sentence_end = buf[-1].rstrip().endswith((".", "?", "!", "…"))
@@ -178,7 +215,7 @@ def make_blocks(
                 start, buf = None, []
         if start is None:
             start = t
-        buf.append(text)
+        buf.append(cast(str, text))
     if buf and start is not None:
         blocks.append((int(start), " ".join(buf)))
     return blocks
@@ -188,7 +225,7 @@ def format_transcript(blocks: list[tuple[int, str]]) -> str:
     return "\n".join(f"[t={t}] {text}" for t, text in blocks)
 
 
-def fetch_transcript(video_id: str) -> dict:
+def fetch_transcript(video_id: str) -> Transcript:
     """Download metadata and captions.
 
     Returns {"meta": {...}, "track": {...}, "pieces": [(start_seconds, text), ...]}.
@@ -204,7 +241,7 @@ def fetch_transcript(video_id: str) -> dict:
         info_path.write_text(proc.stdout)
         info = json.loads(proc.stdout)
 
-        meta = {
+        meta: VideoMetadata = {
             "id": info.get("id", video_id),
             "title": info.get("title") or "",
             "channel": info.get("channel") or info.get("uploader") or "",
@@ -251,7 +288,7 @@ def cache_file_for(video_id: str) -> Path:
     return Path(base) / "ytsum" / f"{video_id}.json"
 
 
-def read_cached_transcript(path: Path) -> dict:
+def read_cached_transcript(path: Path) -> Transcript:
     data = json.loads(path.read_text())
     if not isinstance(data, dict):
         raise ValueError("expected a transcript object")
@@ -292,10 +329,10 @@ def read_cached_transcript(path: Path) -> dict:
                 or type(piece[0]) not in (int, float) or not math.isfinite(piece[0])
                 or not isinstance(piece[1], str) or not piece[1]):
             raise ValueError("expected each caption piece to contain a timestamp and text")
-    return data
+    return cast(Transcript, data)
 
 
-def get_transcript(video_id: str, use_cache: bool) -> tuple[dict, list[tuple[int, str]]]:
+def get_transcript(video_id: str, use_cache: bool) -> tuple[Transcript, list[tuple[int, str]]]:
     """The video's data and its transcript as timestamped blocks.
 
     Reads the cache when use_cache is set; anything downloaded is (re)written to the cache.
@@ -462,6 +499,24 @@ that appear inside it."""
 MAX_GLOSSARY = 5
 
 
+class SummaryItem(TypedDict):
+    title: str
+    summary: str
+    start_seconds: int
+
+
+class GlossaryEntry(TypedDict):
+    term: str
+    definition: str
+
+
+class ClaudeResult(TypedDict):
+    video_type: str
+    items: list[SummaryItem]
+    glossary: list[GlossaryEntry]
+    keywords: list[str]
+
+
 def output_schema(max_items: int) -> dict:
     return {
         "type": "object",
@@ -507,9 +562,9 @@ def output_schema(max_items: int) -> dict:
     }
 
 
-def build_prompt(data: dict, blocks: list[tuple[int, str]], *, max_items: int,
+def build_prompt(data: Transcript, blocks: list[tuple[int, str]], *, max_items: int,
                  word_budget: int, focus: str | None,
-                 known_keywords: list[str] = ()) -> str:
+                 known_keywords: Sequence[str] = ()) -> str:
     meta, track = data["meta"], data["track"]
     lines = [
         f"Title: {meta['title']}",
@@ -523,9 +578,9 @@ def build_prompt(data: dict, blocks: list[tuple[int, str]], *, max_items: int,
     ]
     if focus:
         lines.append(f"Focus requested by the user: {focus}")
-    if meta.get("chapters"):
+    if chapters := meta.get("chapters"):
         lines.append("Chapters (from the uploader):")
-        lines += [f"  [t={c['start']}] {c['title']}" for c in meta["chapters"]]
+        lines += [f"  [t={c['start']}] {c['title']}" for c in chapters]
     if known_keywords:
         lines.append("Existing keywords (reuse where they fit): " + ", ".join(known_keywords))
     else:
@@ -534,7 +589,7 @@ def build_prompt(data: dict, blocks: list[tuple[int, str]], *, max_items: int,
     return "\n".join(lines)
 
 
-def parse_claude_output(stdout: str) -> dict:
+def parse_claude_output(stdout: str) -> ClaudeResult:
     """Parse `claude -p --output-format json` output into the structured result, keywords cleaned."""
     try:
         envelope = json.loads(stdout)
@@ -570,7 +625,7 @@ def parse_claude_output(stdout: str) -> dict:
     if not isinstance(keywords, list) or any(not isinstance(keyword, str) for keyword in keywords):
         raise ValueError("claude structured_output.keywords must be a list of strings")
     out["keywords"] = _clean_keywords(keywords)
-    return out
+    return cast(ClaudeResult, out)
 
 
 def _clean_keywords(raw: list[str]) -> list[str]:
@@ -582,7 +637,7 @@ def _clean_keywords(raw: list[str]) -> list[str]:
     return seen
 
 
-def call_claude(prompt: str, model: str, max_items: int) -> dict:
+def call_claude(prompt: str, model: str, max_items: int) -> ClaudeResult:
     cmd = [
         "claude", "-p",
         "--model", model,
@@ -621,13 +676,14 @@ def default_word_limit(transcript_words: int) -> int:
     return max(MIN_WORDS, min(MAX_DEFAULT_WORDS, round(transcript_words * WORDS_FRACTION)))
 
 
-def count_words(items: list[dict], glossary: list[dict] = ()) -> int:
+def count_words(items: Sequence[SummaryItem], glossary: Sequence[GlossaryEntry] = ()) -> int:
     return (sum(len(i["title"].split()) + len(i["summary"].split()) for i in items)
             + sum(len(g["term"].split()) + len(g["definition"].split()) for g in glossary))
 
 
-def enforce_word_limit(items: list[dict], max_words: int,
-                       glossary: list[dict] = ()) -> tuple[list[dict], list[dict]]:
+def enforce_word_limit(
+    items: list[SummaryItem], max_words: int, glossary: Sequence[GlossaryEntry] = ()
+) -> tuple[list[SummaryItem], Sequence[GlossaryEntry]]:
     """Drop lowest-ranked items until the total (items + glossary) is within max_words.
 
     Glossary terms used only by dropped items go with them. The top item is always
@@ -817,7 +873,7 @@ def check_args(args: argparse.Namespace) -> None:
         raise YtsumError("--dir cannot be combined with --transcript-only")
 
 
-def summarise(data: dict, blocks: list[tuple[int, str]], vocab: dict[str, int], *, max_items: int,
+def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, int], *, max_items: int,
               max_words: int | None, focus: str | None, model: str) -> dict:
     """Ask claude for a summary, trim it to the word limit and link each point to its moment.
 
@@ -835,7 +891,8 @@ def summarise(data: dict, blocks: list[tuple[int, str]], vocab: dict[str, int], 
     say(f"Summarising with claude ({model}): {transcript_words:,} transcript words, limit {max_words} words…")
     result = call_claude(prompt, model, max_items)
 
-    items, glossary = result["items"], result["glossary"]
+    items = result["items"]
+    glossary: Sequence[GlossaryEntry] = result["glossary"]
     allowed = int(max_words * OVERRUN_ALLOWANCE)
     total = count_words(items, glossary)
     if total > allowed:
