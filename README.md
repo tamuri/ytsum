@@ -1,9 +1,7 @@
 # ytsum
 
-Summarises a YouTube video from its transcript: the most important points, each with a title, 
-a short explanation and a timestamped link, followed by a short glossary. The summary is always 
-in British English. The length scales with the video: 10% of the transcript's words; `--max-words` 
-sets any limit you like instead.
+Summarises YouTube transcripts in English, with ranked points, timestamped links,
+and a short glossary.
 
 ```
 $ ytsum --dir ~/Vault/YouTube https://www.youtube.com/watch?v=wjZofJX0v4M
@@ -36,16 +34,10 @@ tags:
    A GPT-style transformer predicts a probability distribution over next tokens, samples one, ...
 ```
 
-The output is Markdown with [Obsidian properties](https://help.obsidian.md/properties)
-(YAML front matter). The keys match Obsidian Web Clipper's, so the notes sit alongside
-clipped pages in a vault.
+The Markdown notes use YAML front matter compatible with Obsidian Web Clipper. [Obsidian properties](https://help.obsidian.md/properties)
 
-The `tags` include 3–6 **topic keywords**. ytsum keeps every keyword it has used, with
-a count, in `${XDG_DATA_HOME:-~/.local/share}/ytsum/keywords.json` (or `--keywords-file`). The most-used
-ones are offered to the summariser for reuse, and a new keyword is only created when none fits,
-so related videos end up with the same tags. Point
-`--keywords-file` into your vault to keep the list with your notes, or edit the file to
-merge or remove keywords.
+The summariser reuses topic tags from previous notes where they fit. Use `--keywords-file`
+to keep the vocabulary in your vault. Edit the file to merge or remove keywords.
 
 ## Requirements
 
@@ -62,25 +54,24 @@ ln -s "$PWD/ytsum.py" ~/.local/bin/ytsum
 
 ## Usage
 
-```
-ytsum URL [--dir DIR] [-n MAX_ITEMS] [--max-words N] [--focus TEXT] [--model MODEL]
-          [--transcript-only] [--no-cache] [--keywords-file FILE] [-q] [-v]
+```sh
+ytsum URL [options]
 ```
 
 | Option | Default | Notes |
 |---|---|---|
 | `-n, --max-items` | 8 | Upper bound on the number of points |
-| `--max-words` | 10% of transcript | Total words, glossary included. Default is 10% of the transcript's words, at least 120 and at most 750. A value given here (10 or more) replaces the default and may be above 750 |
-| `--focus` | — | Replace the automatic "what matters here" guess, e.g. `--focus "commands used"` |
-| `--model` | `sonnet` | Model for the summariser. Currently passed to `claude --model` |
-| `--dir` | — | Save to `DIR/<video title>.md` instead of printing; prints the path. Characters that are invalid in filenames or break Obsidian links (`/\:*?"<>\|#^[]`) are removed, spaces are kept, and an existing file is never overwritten (`Title (2).md` instead) |
+| `--max-words N` | 10% of transcript words, between 120 and 750 | Word target including the glossary. An explicit `N` can be any integer of at least 10 |
+| `--focus TEXT` | — | Prioritise a topic, such as `--focus "commands used"` |
+| `--model MODEL` | `sonnet` | Model passed to `claude --model` |
+| `--dir DIR` | — | Save as `DIR/<video title>.md` and print the path. Unsafe filename characters are removed. If the file exists, use a name like `Title (2).md` |
 | `--transcript-only` | | Print the cleaned, timestamped transcript and exit |
-| `--no-cache` | | Download the transcript again instead of using the cached copy. Transcripts are cached in `${XDG_CACHE_HOME:-~/.cache}/ytsum/` |
-| `--keywords-file` | `${XDG_DATA_HOME:-~/.local/share}/ytsum/keywords.json` | Keywords used so far (with counts), offered for reuse and updated after each successful run |
-| `-q, --quiet` | | Hide the progress lines (`Fetching video information…`, …) that are written to stderr; errors still show |
+| `--no-cache` | | Refresh the cached transcript in `${XDG_CACHE_HOME:-~/.cache}/ytsum/` |
+| `--keywords-file FILE` | `${XDG_DATA_HOME:-~/.local/share}/ytsum/keywords.json` | Keyword counts, updated after each successful summary |
+| `-q, --quiet` | | Hide progress messages. Errors still appear on stderr |
 | `-v, --verbose` | | Also show commands and decisions on stderr |
 
-Exit codes: 0 success, 1 failure (the message on stderr says why), 2 invalid command line.
+Exit codes are 0 for success, 1 for failure, and 2 for argument parsing errors.
 
 ## How it works
 
@@ -92,9 +83,8 @@ Exit codes: 0 success, 1 failure (the message on stderr says why), 2 invalid com
 3. Downloads the track as json3, merges it into ~20–35 s blocks tagged `[t=SECONDS]`.
 4. The summariser returns ranked points with timestamps. ytsum validates the response and
    retries once if the response is unusable.
-5. The prompt gives the summariser a word target. If the summary exceeds 1.5× that target,
-   ytsum can drop lower-ranked points while keeping the top point. It then snaps timestamps
-   to transcript block starts and builds the links.
+5. Above 1.5× the word target, ytsum drops lower-ranked points as needed and keeps the
+   top point. Timestamp links use transcript block starts.
 
 The current integration runs `claude -p --json-schema … --tools ""` in an empty directory.
 The prompt treats the transcript as untrusted data.

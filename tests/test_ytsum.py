@@ -21,7 +21,7 @@ def isolated_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
 
 
-# --- URL parsing -----------------------------------------------------------
+# URL parsing
 
 @pytest.mark.parametrize("url", [
     "wjZofJX0v4M",
@@ -53,7 +53,7 @@ def test_watch_url_and_fmt_time():
     assert ytsum.fmt_time(3725) == "1:02:05"
 
 
-# --- track choice ------------------------------------------------------------
+# Caption track selection
 
 def meta(manual=(), auto=(), language=None):
     return {"subtitles": {k: [] for k in manual},
@@ -99,7 +99,7 @@ def test_ignores_live_chat_and_handles_none():
     assert ytsum.choose_track({"subtitles": None, "automatic_captions": None}) is None
 
 
-# --- json3 parsing and blocking ----------------------------------------------
+# Caption parsing and blocking
 
 def test_parse_manual_json3():
     pieces = ytsum.parse_json3(json.loads((FIX / "manual.en.json3").read_text()))
@@ -127,11 +127,10 @@ def test_blocks_reasonable(name):
     assert starts[0] == 0
     gaps = [b - a for a, b in zip(starts, starts[1:])]
     assert all(15 <= g <= 45 for g in gaps), gaps
-    # No text lost
     assert sum(len(t.split()) for _, t in blocks) == sum(len(t.split()) for _, t in pieces)
 
 
-# --- summariser output -------------------------------------------------------
+# Summariser output
 
 def summariser_response(payload=None, result="", is_error=False):
     return json.dumps({"type": "result", "is_error": is_error, "result": result,
@@ -205,7 +204,7 @@ def test_validate_summary_result_rejects_invalid_payload(payload, field):
         ytsum.validate_summary_result(payload)
 
 
-# --- word limit and timestamps -----------------------------------------------
+# Word limit and timestamps
 
 def item(title_words, summary_words, t=0):
     return {"title": " ".join(["t"] * title_words), "summary": " ".join(["s"] * summary_words),
@@ -266,7 +265,7 @@ def test_snap_timestamp():
     assert ytsum.snap_timestamp(9999, starts) == 70
 
 
-# --- rendering ---------------------------------------------------------------
+# Markdown rendering
 
 META = {"id": "wjZofJX0v4M", "title": "Transformers", "channel": "3B1B", "duration": 1634}
 
@@ -315,7 +314,7 @@ def test_render_md_escapes_awkward_titles():
     assert "# [Song \\[Official Video\\]: \"live\" #1](" in out
 
 
-# --- saving to a directory ---------------------------------------------------
+# Saving notes
 
 @pytest.mark.parametrize("title,expected", [
     ("Transformers, the tech behind LLMs | Deep Learning Chapter 5",
@@ -363,7 +362,7 @@ def test_cli_dir_with_transcript_only_is_usage_error():
     assert ytsum.main(["wjZofJX0v4M", "--dir", "x", "--transcript-only"]) == 1
 
 
-# --- CLI ---------------------------------------------------------------------
+# CLI
 
 def test_cli_bad_url_exit_code(capsys):
     assert ytsum.main(["https://example.com"]) == 1
@@ -387,14 +386,13 @@ def test_cli_default_word_limit_scales_with_transcript(monkeypatch, capsys):
     data = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
             "track": {"key": "en", "auto": False, "lang": "en"},
             "pieces": [[float(n), " ".join(["w"] * 100)] for n in range(25)]}  # 2,500 words -> 250
-    calls = []
+    summarise = Mock(return_value=long_items)
     monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
-    monkeypatch.setattr(ytsum, "run_summariser", lambda prompt, *a, **k: calls.append(prompt) or long_items)
+    monkeypatch.setattr(ytsum, "run_summariser", summarise)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert done_stats(capsys.readouterr().err)[1] <= 375  # 150% of the 250-word limit
-    assert "Word budget (titles + summaries + glossary combined): 250 words" in calls[0]
-    # An explicit --max-words wins over the computed default.
+    assert "Word budget (titles + summaries + glossary combined): 250 words" in summarise.call_args.args[0]
     assert ytsum.main(["wjZofJX0v4M", "--max-words", "100"]) == 0
     assert done_stats(capsys.readouterr().err)[1] <= 150  # 150% of 100
 
@@ -421,7 +419,7 @@ def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
     assert done_stats(capsys.readouterr().err)[1] == 1500  # within 150% of 1,200: nothing trimmed
 
 
-# --- progress ----------------------------------------------------------------
+# Progress and cache
 
 def _stub_run(monkeypatch, data, fresh: bool):
     monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
@@ -454,7 +452,7 @@ def test_progress_fresh_download(monkeypatch, capsys):
     lines = err.splitlines()
     assert lines[:3] == ["Fetching video information…", "Downloading transcript (en, human-written)…", SUMMARISING]
     assert lines[-1].startswith("Done: 2 points, 26 words, 2 glossary terms, in ")
-    assert "Fetching" not in out  # stdout carries only the summary
+    assert "Fetching" not in out
 
 
 def test_progress_cached(monkeypatch, capsys):
@@ -480,13 +478,14 @@ def test_progress_verbose_adds_debug_lines(monkeypatch, capsys):
 
 
 def test_transcript_cache(monkeypatch):
-    fetches = []
-    monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a: fetches.append(a) or DATA)
-    assert ytsum.get_transcript("wjZofJX0v4M", use_cache=True)[0] == DATA   # downloads and caches
-    assert ytsum.get_transcript("wjZofJX0v4M", use_cache=True)[0] == DATA   # read from the cache
-    assert len(fetches) == 1
-    ytsum.get_transcript("wjZofJX0v4M", use_cache=False)                    # --no-cache downloads again
-    assert len(fetches) == 2
+    video_id = DATA["meta"]["id"]
+    fetch = Mock(return_value=DATA)
+    monkeypatch.setattr(ytsum, "fetch_transcript", fetch)
+    assert ytsum.get_transcript(video_id, use_cache=True)[0] == DATA
+    assert ytsum.get_transcript(video_id, use_cache=True)[0] == DATA
+    fetch.assert_called_once_with(video_id)
+    ytsum.get_transcript(video_id, use_cache=False)
+    assert fetch.call_count == 2
 
 
 @pytest.mark.parametrize("content", [
@@ -553,14 +552,14 @@ def test_run_does_not_modify_summary_result(monkeypatch):
 def test_trim_only_above_150_percent(monkeypatch, capsys, summary_words, expected_items):
     long = {"video_type": "talk", "keywords": [], "glossary": [], "items": [item(5, summary_words, n) for n in range(3)]}
     _stub_run(monkeypatch, DATA, fresh=False)
-    calls = []
-    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: calls.append(a) or long)
+    summarise = Mock(return_value=long)
+    monkeypatch.setattr(ytsum, "run_summariser", summarise)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
-    assert len(calls) == 1
+    summarise.assert_called_once()
     assert done_stats(capsys.readouterr().err) == (expected_items, expected_items * (5 + summary_words))
 
 
-# --- keywords ----------------------------------------------------------------
+# Keywords
 
 @pytest.mark.parametrize("raw,expected", [
     ("Machine Learning", "machine-learning"),
@@ -652,13 +651,13 @@ def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
     kw_file = tmp_path / "vault" / "keywords.json"
     kw_file.parent.mkdir()
     kw_file.write_text('{"machine-learning": 4, "physics": 1}')
-    prompts = []
     result = dict(VALID_SUMMARY_RESULT, keywords=["machine-learning", "transformers"])
+    summarise = Mock(return_value=result)
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "run_summariser", lambda prompt, *a, **k: prompts.append(prompt) or result)
+    monkeypatch.setattr(ytsum, "run_summariser", summarise)
     assert ytsum.main(["wjZofJX0v4M", "--keywords-file", str(kw_file)]) == 0
     out, err = capsys.readouterr()
-    assert "Existing keywords (reuse where they fit): machine-learning, physics" in prompts[0]
+    assert "Existing keywords (reuse where they fit): machine-learning, physics" in summarise.call_args.args[0]
     assert "tags:\n  - youtube\n  - summary\n  - machine-learning\n  - transformers\n---" in out
     assert "\nKeywords: reused machine-learning; new transformers" in err
     assert json.loads(kw_file.read_text()) == {"machine-learning": 5, "physics": 1, "transformers": 1}
