@@ -799,37 +799,36 @@ def render_md(summary: VideoSummary, created: str) -> str:
 
 # Saving to a directory
 
-# Invalid on Windows/exFAT/SMB (and ':' on macOS Finder), plus '#^[]' which break Obsidian links.
+# Also exclude #^[] because they can break Obsidian links.
 _BAD_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*#^\[\]\x00-\x1f\x7f]')
-MAX_NAME_BYTES = 200  # leaves room for " (n)" and the extension within the 255-byte limit
+MAX_NAME_BYTES = 200  # Leave room for the collision suffix and extension.
 
 
 def safe_filename(title: str, fallback: str) -> str:
-    """Make a title safe to use as a filename, keeping spaces."""
-    name = re.sub(r"\s+", " ", title)  # tabs/newlines become spaces, runs collapse
+    name = re.sub(r"\s+", " ", title)
     name = _BAD_FILENAME_CHARS.sub("", name)
-    name = re.sub(r" {2,}", " ", name).strip(" .")  # no leading dot (hidden) or trailing dot/space
-    encoded = name.encode("utf-8")
-    if len(encoded) > MAX_NAME_BYTES:
-        name = encoded[:MAX_NAME_BYTES].decode("utf-8", errors="ignore").rstrip(" .")
+    name = re.sub(r" {2,}", " ", name).strip(" .")
+    name_bytes = name.encode("utf-8")
+    if len(name_bytes) > MAX_NAME_BYTES:
+        name = name_bytes[:MAX_NAME_BYTES].decode("utf-8", errors="ignore").rstrip(" .")
     return name or fallback
 
 
 def save_output(content: str, directory: Path, stem: str) -> Path:
-    """Write content to directory/stem.md without overwriting; adds ' (2)', ' (3)', ... if taken."""
     try:
         directory.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         raise YtsumError(f"cannot create directory {directory}: {e.strerror}") from None
-    n = 1
+    collision_number = 1
     while True:
-        path = directory / (f"{stem}.md" if n == 1 else f"{stem} ({n}).md")
+        suffix = "" if collision_number == 1 else f" ({collision_number})"
+        path = directory / f"{stem}{suffix}.md"
         try:
             with open(path, "x", encoding="utf-8") as f:
                 f.write(content)
             return path
         except FileExistsError:
-            n += 1
+            collision_number += 1
         except OSError as e:
             raise YtsumError(f"cannot write {path}: {e.strerror}") from None
 
@@ -882,7 +881,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def write_output(summary: VideoSummary, directory: Path | None) -> None:
-    """Print the Markdown note, or save it to directory and print its path."""
     meta = summary["meta"]
     content = render_md(summary, date.today().isoformat())
     if directory:
@@ -914,7 +912,7 @@ def main(argv: list[str] | None = None) -> int:
         summary = summarise(transcript, vocab, max_items=args.max_items, max_words=args.max_words,
                             focus=args.focus, model=args.model)
         write_output(summary, args.dir)
-        # Record keywords only once the output exists, so failed runs don't grow the vocabulary.
+        # Count keywords only after output succeeds.
         record_keywords(keywords_file, vocab, summary["keywords"])
 
         items, glossary = summary["items"], summary["glossary"]
