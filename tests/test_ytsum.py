@@ -298,7 +298,7 @@ def summary_of(meta=META, video_type="", items=(), glossary=(), keywords=()):
 
 
 def test_render_md():
-    items = [dict(VALID_SUMMARY_RESULT["items"][0], url=ytsum.watch_url(META["id"], 372))]
+    items = VALID_SUMMARY_RESULT["items"][:1]
     meta = dict(META, upload_date="20240401")
     out = ytsum.render_md(summary_of(meta, "explainer", items), "2026-11-29")
     assert out.startswith("---\ntitle: \"Transformers\"\n")
@@ -317,7 +317,7 @@ def test_render_md():
 
 
 def test_render_md_glossary():
-    items = [dict(VALID_SUMMARY_RESULT["items"][0], url=ytsum.watch_url(META["id"], 372))]
+    items = VALID_SUMMARY_RESULT["items"][:1]
     glossary = VALID_SUMMARY_RESULT["glossary"] + [{"term": "snake_case [x]", "definition": "d"}]
     out = ytsum.render_md(summary_of(META, "", items, glossary), "2026-11-29")
     assert out.endswith("## Glossary\n\n"
@@ -375,7 +375,9 @@ def test_cli_dir_saves_file(tmp_path, monkeypatch, capsys):
     assert ytsum.main(["wjZofJX0v4M", "--dir", str(tmp_path)]) == 0
     saved = tmp_path / "A B C.md"
     assert capsys.readouterr().out.strip() == str(saved)
-    assert saved.read_text().startswith("---\n")
+    note = saved.read_text()
+    assert note.startswith("---\n")
+    assert "[▶ 0:30](https://youtu.be/wjZofJX0v4M?t=30)" in note
 
 
 def test_cli_dir_with_transcript_only_is_usage_error():

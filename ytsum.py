@@ -781,8 +781,10 @@ def render_md(summary: dict, created: str) -> str:
     for n, it in enumerate(items, 1):
         prefix = f"{n}. "
         indent = " " * len(prefix)
+        start = it["start_seconds"]
+        url = watch_url(meta["id"], start)
         out.append(f"{prefix}**{_md_escape(it['title'])}** — "
-                   f"[▶ {fmt_time(it['start_seconds'])}]({it['url']})")
+                   f"[▶ {fmt_time(start)}]({url})")
         out.append(indent + it["summary"])
         out.append("")
     if glossary:
@@ -876,7 +878,7 @@ def check_args(args: argparse.Namespace) -> None:
 
 def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, int], *, max_items: int,
               max_words: int | None, focus: str | None, model: str) -> dict:
-    """Generate a summary, trim it to the word limit and link each point to its moment.
+    """Generate a summary, apply the word limit and align timestamps to transcript blocks.
 
     Returns {"meta", "video_type", "items", "glossary", "keywords"}.
     """
@@ -905,12 +907,12 @@ def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, 
         items, glossary = enforce_word_limit(items, allowed, glossary)
 
     starts = [t for t, _ in blocks]
-    linked = []
-    for it in items:
-        start = snap_timestamp(it["start_seconds"], starts)
-        linked.append({**it, "start_seconds": start, "url": watch_url(meta["id"], start)})
+    items = [
+        {**item, "start_seconds": snap_timestamp(item["start_seconds"], starts)}
+        for item in items
+    ]
 
-    return {"meta": meta, "video_type": result["video_type"], "items": linked, "glossary": glossary,
+    return {"meta": meta, "video_type": result["video_type"], "items": items, "glossary": glossary,
             "keywords": result["keywords"]}
 
 
