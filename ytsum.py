@@ -140,28 +140,25 @@ class Transcript(TypedDict):
 
 
 def choose_track(meta: dict) -> tuple[str, bool] | None:
-    """Pick the best caption track. Returns (track_key, is_auto) or None.
+    manual_tracks = sorted(
+        track_key for track_key in (meta.get("subtitles") or {}) if track_key != "live_chat"
+    )
+    auto_tracks = sorted(meta.get("automatic_captions") or {})
 
-    Preference: English, then the video's own language (in each: human subs, then the
-    original auto captions) > any original auto captions > any human subs > any auto
-    captions. Machine-translated captions come last to favour the original wording.
-    """
-    manual = sorted(k for k in (meta.get("subtitles") or {}) if k != "live_chat")
-    auto = sorted(meta.get("automatic_captions") or {})
-
-    for lang in ("en", meta.get("language")):
-        for k in manual:
-            if k.split("-")[0] == lang:
-                return k, False
-        if f"{lang}-orig" in auto:
-            return f"{lang}-orig", True
-    for k in auto:
-        if k.endswith("-orig"):
-            return k, True
-    if manual:
-        return manual[0], False
-    if auto:
-        return auto[0], True
+    # Leave machine translations until last to preserve the original wording.
+    for language in ("en", meta.get("language")):
+        for track_key in manual_tracks:
+            if track_key.split("-")[0] == language:
+                return track_key, False
+        if f"{language}-orig" in auto_tracks:
+            return f"{language}-orig", True
+    for track_key in auto_tracks:
+        if track_key.endswith("-orig"):
+            return track_key, True
+    if manual_tracks:
+        return manual_tracks[0], False
+    if auto_tracks:
+        return auto_tracks[0], True
     return None
 
 
