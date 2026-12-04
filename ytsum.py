@@ -3,12 +3,6 @@
 # requires-python = ">=3.10"
 # dependencies = []
 # ///
-"""ytsum: summarise a YouTube video from its transcript.
-
-Downloads captions with yt-dlp and summarises the most important points in a
-numbered list. Each point has a title, a short explanation and a timestamped link.
-"""
-
 import argparse
 import json
 import logging
@@ -37,7 +31,7 @@ DEFAULT_MODEL = "sonnet"
 
 
 class YtsumError(Exception):
-    """A failure to report to the user; main() prints the message and exits with 1."""
+    pass
 
 
 logger = logging.getLogger("ytsum")
@@ -72,9 +66,7 @@ def _last_line(s: str) -> str:
     return lines[-1] if lines else ""
 
 
-# --------------------------------------------------------------------------
 # URL handling
-# --------------------------------------------------------------------------
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
@@ -117,9 +109,7 @@ def fmt_time(seconds: float | int | None) -> str:
     return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
 
 
-# --------------------------------------------------------------------------
 # Transcript acquisition
-# --------------------------------------------------------------------------
 
 
 class Chapter(TypedDict):
@@ -381,9 +371,7 @@ def get_transcript(video_id: str, use_cache: bool) -> Transcript:
     return data
 
 
-# --------------------------------------------------------------------------
-# Keyword vocabulary (persistent, so tags stay consistent across notes)
-# --------------------------------------------------------------------------
+# Keyword vocabulary
 
 MIN_KEYWORDS, MAX_KEYWORDS = 3, 6
 MAX_VOCAB_IN_PROMPT = 400       # most-used keywords offered to the summariser for reuse
@@ -462,9 +450,7 @@ def vocab_for_prompt(vocab: dict[str, int]) -> list[str]:
     return sorted(k for k, _ in top)
 
 
-# --------------------------------------------------------------------------
 # Summarisation
-# --------------------------------------------------------------------------
 
 MAX_GLOSSARY = 5
 
@@ -709,9 +695,7 @@ def run_summariser(prompt: str, model: str, max_items: int) -> SummaryResult:
     raise YtsumError(f"summarisation failed: {last_err}")
 
 
-# --------------------------------------------------------------------------
 # Post-processing
-# --------------------------------------------------------------------------
 
 
 def default_word_limit(transcript_words: int) -> int:
@@ -785,9 +769,7 @@ def summarise(transcript: Transcript, vocab: dict[str, int], *, max_items: int,
             "keywords": result["keywords"]}
 
 
-# --------------------------------------------------------------------------
 # Rendering
-# --------------------------------------------------------------------------
 
 
 def _yaml_str(s: str) -> str:
@@ -858,9 +840,7 @@ def render_md(summary: VideoSummary, created: str) -> str:
     return "\n".join(out) + "\n"
 
 
-# --------------------------------------------------------------------------
 # Saving to a directory
-# --------------------------------------------------------------------------
 
 # Invalid on Windows/exFAT/SMB (and ':' on macOS Finder), plus '#^[]' which break Obsidian links.
 _BAD_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*#^\[\]\x00-\x1f\x7f]')
@@ -897,9 +877,7 @@ def save_output(content: str, directory: Path, stem: str) -> Path:
             raise YtsumError(f"cannot write {path}: {e.strerror}") from None
 
 
-# --------------------------------------------------------------------------
 # CLI
-# --------------------------------------------------------------------------
 
 def int_at_least(minimum: int) -> Callable[[str], int]:
     def parse_int(text: str) -> int:
