@@ -5,9 +5,8 @@
 # ///
 """ytsum: summarise a YouTube video from its transcript.
 
-Downloads captions with yt-dlp, asks `claude` for the most important points,
-and prints them as a numbered list (most important first), each with a title,
-a short explanation and a timestamped link back into the video.
+Downloads captions with yt-dlp and summarises the most important points in a
+numbered list. Each point has a title, a short explanation and a timestamped link.
 """
 
 import argparse
@@ -32,7 +31,7 @@ from urllib.parse import parse_qs, urlparse
 MAX_DEFAULT_WORDS = 750
 WORDS_FRACTION = 0.10
 MIN_WORDS = 120
-# Claude aims for the word limit; anything over 1.5x the limit loses its lowest-ranked points.
+# The prompt sets a word target. Summaries above 1.5x the target lose their lowest-ranked points.
 OVERRUN_ALLOWANCE = 1.5
 DEFAULT_MODEL = "sonnet"
 
@@ -156,7 +155,7 @@ def choose_track(meta: dict) -> tuple[str, bool] | None:
 
     Preference: English, then the video's own language (in each: human subs, then the
     original auto captions) > any original auto captions > any human subs > any auto
-    captions. Machine-translated captions come last because Claude translates better.
+    captions. Machine-translated captions come last to favour the original wording.
     """
     manual = sorted(k for k in (meta.get("subtitles") or {}) if k != "live_chat")
     auto = sorted(meta.get("automatic_captions") or {})
@@ -361,7 +360,7 @@ def get_transcript(video_id: str, use_cache: bool) -> tuple[Transcript, list[tup
 # --------------------------------------------------------------------------
 
 MIN_KEYWORDS, MAX_KEYWORDS = 3, 6
-MAX_VOCAB_IN_PROMPT = 400       # most-used keywords offered to claude for reuse
+MAX_VOCAB_IN_PROMPT = 400       # most-used keywords offered to the summariser for reuse
 FIXED_TAGS = ("youtube", "summary")
 
 
@@ -436,7 +435,7 @@ def vocab_for_prompt(vocab: dict[str, int]) -> list[str]:
 
 
 # --------------------------------------------------------------------------
-# Summarisation via `claude`
+# Summarisation
 # --------------------------------------------------------------------------
 
 SYSTEM_PROMPT = """\
@@ -668,9 +667,9 @@ def run_summariser(prompt: str, model: str, max_items: int) -> SummaryResult:
                 return parse_summariser_output(proc.stdout)
             except ValueError as e:
                 last_err = str(e)
-        say(f"claude attempt {attempt} failed: {last_err}", debug=True)
+        say(f"Summariser attempt {attempt} failed: {last_err}", debug=True)
         if attempt < attempts:
-            say(f"claude returned an unusable answer; retrying ({attempt + 1}/{attempts})")
+            say(f"Summariser returned an unusable answer; retrying ({attempt + 1}/{attempts})")
     raise YtsumError(f"summarisation failed: {last_err}")
 
 
@@ -844,17 +843,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-words", type=int, default=None,
                    help=f"total word limit for the summary including the glossary (default: "
                         f"10%% of the transcript's words, at least {MIN_WORDS}; "
-                        f"at most {MAX_DEFAULT_WORDS}; a value given here is used as is). Claude aims for it; "
+                        f"at most {MAX_DEFAULT_WORDS}; a value given here is used as is). The summariser aims for it; "
                         f"anything over 150%% loses its lowest-ranked points")
     p.add_argument("--focus", help="what to focus on instead of the automatic guess, e.g. 'practical tips'")
-    p.add_argument("--model", default=DEFAULT_MODEL, help=f"model passed to claude (default {DEFAULT_MODEL})")
+    p.add_argument("--model", default=DEFAULT_MODEL,
+                   help=f"model passed to the summariser (default {DEFAULT_MODEL})")
     p.add_argument("--dir", type=Path, metavar="DIR",
                    help="save to DIR/<video title>.md instead of printing; "
                         "prints the saved path")
     p.add_argument("--transcript-only", action="store_true", help="print the cleaned transcript and exit")
     p.add_argument("--no-cache", action="store_true", help="ignore and overwrite any cached transcript")
     p.add_argument("--keywords-file", type=Path, metavar="FILE",
-                   help="JSON file of keywords used so far, offered to claude for reuse and updated after "
+                   help="JSON file of keywords used so far, offered to the summariser for reuse and updated after "
                         "each run (default: $XDG_DATA_HOME/ytsum/keywords.json, i.e. "
                         "~/.local/share/ytsum/keywords.json)")
     p.add_argument("-q", "--quiet", action="store_true", help="don't show progress on stderr (errors still show)")
@@ -883,7 +883,7 @@ def check_args(args: argparse.Namespace) -> None:
 
 def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, int], *, max_items: int,
               max_words: int | None, focus: str | None, model: str) -> dict:
-    """Ask claude for a summary, trim it to the word limit and link each point to its moment.
+    """Generate a summary, trim it to the word limit and link each point to its moment.
 
     Returns {"meta", "video_type", "items", "glossary", "keywords"}.
     """
@@ -896,7 +896,7 @@ def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, 
 
     prompt = build_prompt(data, blocks, max_items=max_items, word_budget=max_words, focus=focus,
                           known_keywords=vocab_for_prompt(vocab))
-    say(f"Summarising with claude ({model}): {transcript_words:,} transcript words, limit {max_words} words…")
+    say(f"Summarising ({model}): {transcript_words:,} transcript words, limit {max_words} words…")
     result = run_summariser(prompt, model, max_items)
 
     items = result["items"]

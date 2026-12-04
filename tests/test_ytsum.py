@@ -431,7 +431,7 @@ DATA = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
         "pieces": [[0.0, "hello there."], [30.0, "general remarks."]]}
 
 
-SUMMARISING = "Summarising with claude (sonnet): 4 transcript words, limit 120 words…"
+SUMMARISING = "Summarising (sonnet): 4 transcript words, limit 120 words…"
 
 
 def test_progress_fresh_download(monkeypatch, capsys):
