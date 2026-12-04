@@ -245,6 +245,19 @@ def test_enforce_word_limit_drops_glossary_terms_of_dropped_items():
     assert [g["term"] for g in gl] == ["attention"]
 
 
+def test_enforce_word_limit_keeps_next_point_when_dropped_glossary_frees_space():
+    items = [
+        {"title": "Attention", "summary": "Context", "start_seconds": 1},
+        {"title": "Embeddings", "summary": "Vectors", "start_seconds": 2},
+        {"title": "Logits", "summary": "Scores", "start_seconds": 3},
+    ]
+    glossary = [
+        {"term": "Embeddings", "definition": "Vector representations"},
+        {"term": "Logits", "definition": "Raw scores before normalisation"},
+    ]
+    assert ytsum.enforce_word_limit(items, 7, glossary) == (items[:2], glossary[:1])
+
+
 def test_enforce_word_limit_keeps_glossary_of_kept_items():
     items = [item(5, 90)]
     glossary = [{"term": "t", "definition": " ".join(["d"] * 4)} for _ in range(3)]  # 5 words each

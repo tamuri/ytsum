@@ -691,7 +691,6 @@ def enforce_word_limit(
     keep = len(items)
     while keep > 1 and count_words(items[:keep], glossary) > max_words:
         keep -= 1
-    if keep < len(items):
         text = " ".join(f"{i['title']} {i['summary']}" for i in items[:keep]).lower()
         glossary = [g for g in glossary if g["term"].lower() in text]
     return items[:keep], glossary
