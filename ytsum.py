@@ -217,7 +217,6 @@ def format_transcript(blocks: list[tuple[int, str]]) -> str:
 
 
 def fetch_transcript(video_id: str) -> Transcript:
-    """Download metadata and captions and merge the captions into blocks."""
     require_tool("yt-dlp")
     yt_dlp = ["yt-dlp", "--skip-download", "--no-warnings"]
     cookies_file = Path(__file__).resolve().with_name("cookies.txt")
@@ -228,11 +227,11 @@ def fetch_transcript(video_id: str) -> Transcript:
     with tempfile.TemporaryDirectory(prefix="ytsum-") as tmp:
         tmpdir = Path(tmp)
         logger.info("Fetching video information…")
-        proc = run([*yt_dlp, "-J", "--no-playlist", url])
-        if proc.returncode != 0:
-            raise YtsumError(f"yt-dlp failed: {_last_line(proc.stderr)}")
+        info_result = run([*yt_dlp, "-J", "--no-playlist", url])
+        if info_result.returncode != 0:
+            raise YtsumError(f"yt-dlp failed: {_last_line(info_result.stderr)}")
         try:
-            info = json.loads(proc.stdout)
+            info = json.loads(info_result.stdout)
             if not isinstance(info, dict):
                 raise ValueError("expected a video information object")
             meta = validate_video_metadata({
@@ -251,35 +250,36 @@ def fetch_transcript(video_id: str) -> Transcript:
             raise YtsumError(f"invalid yt-dlp video information: {e}") from None
         if choice is None:
             raise YtsumError("this video has no captions or auto-generated transcript")
-        key, is_auto = choice
+        track_key, is_auto = choice
         logger.info(f'"{meta["title"]}" ({fmt_time(meta["duration"])})')
-        logger.info(f"Downloading transcript ({key}, {'auto-generated' if is_auto else 'human-written'})…")
+        logger.info(f"Downloading transcript ({track_key}, {'auto-generated' if is_auto else 'human-written'})…")
 
+        # Reuse the fetched metadata for the caption download.
         info_path = tmpdir / "info.json"
-        info_path.write_text(proc.stdout)
+        info_path.write_text(info_result.stdout)
         sub_flag = "--write-auto-subs" if is_auto else "--write-subs"
-        proc = run([
+        caption_result = run([
             *yt_dlp, "--load-info-json", str(info_path),
-            sub_flag, "--sub-langs", f"^{re.escape(key)}$", "--sub-format", "json3",
+            sub_flag, "--sub-langs", f"^{re.escape(track_key)}$", "--sub-format", "json3",
             "-o", str(tmpdir / "sub"),
         ])
         files = list(tmpdir.glob("sub*.json3"))
-        if proc.returncode != 0 or not files:
-            raise YtsumError(
-                f"could not download caption track {key!r}: {_last_line(proc.stderr) or 'no file produced'}")
+        if caption_result.returncode != 0 or not files:
+            detail = _last_line(caption_result.stderr) or "no file produced"
+            raise YtsumError(f"could not download caption track {track_key!r}: {detail}")
         try:
             pieces = parse_json3(json.loads(files[0].read_text()))
         except OSError as e:
-            raise YtsumError(f"could not read caption track {key!r}: {e.strerror}") from None
+            raise YtsumError(f"could not read caption track {track_key!r}: {e.strerror}") from None
         except (AttributeError, TypeError, ValueError, OverflowError) as e:
-            raise YtsumError(f"invalid caption track {key!r}: {e}") from None
+            raise YtsumError(f"invalid caption track {track_key!r}: {e}") from None
 
     if not pieces:
         raise YtsumError("caption track was empty")
 
     return {
         "meta": meta,
-        "track": {"auto": is_auto, "lang": key.split("-")[0]},
+        "track": {"auto": is_auto, "lang": track_key.split("-")[0]},
         "blocks": make_blocks(pieces),
     }
 
@@ -338,13 +338,9 @@ def read_cached_transcript(path: Path) -> Transcript:
     return cast(Transcript, data)
 
 
-def get_transcript(video_id: str, use_cache: bool) -> Transcript:
-    """Return the video's metadata, caption track and timestamped blocks.
-
-    Reads the cache when use_cache is set; anything downloaded is (re)written to the cache.
-    """
+def get_transcript(video_id: str, read_cache: bool) -> Transcript:
     cache_file = cache_file_for(video_id)
-    if use_cache:
+    if read_cache:
         try:
             data = read_cached_transcript(cache_file)
         except FileNotFoundError:
@@ -939,7 +935,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         video_id = parse_video_id(args.url)
 
-        transcript = get_transcript(video_id, use_cache=not args.no_cache)
+        transcript = get_transcript(video_id, read_cache=not args.no_cache)
         if args.transcript_only:
             sys.stdout.write(format_transcript(transcript["blocks"]) + "\n")
             return 0

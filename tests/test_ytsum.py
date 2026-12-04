@@ -639,13 +639,13 @@ def test_transcript_cache(monkeypatch):
     video_id = DATA["meta"]["id"]
     fetch = Mock(return_value=DATA)
     monkeypatch.setattr(ytsum, "fetch_transcript", fetch)
-    fresh = ytsum.get_transcript(video_id, use_cache=True)
+    fresh = ytsum.get_transcript(video_id, read_cache=True)
     assert fresh == DATA
     cached_json = json.loads(ytsum.cache_file_for(video_id).read_text())
     assert cached_json["blocks"] == [[0, "hello there."], [30, "general remarks."]]
-    assert ytsum.get_transcript(video_id, use_cache=True) == fresh
+    assert ytsum.get_transcript(video_id, read_cache=True) == fresh
     fetch.assert_called_once_with(video_id)
-    ytsum.get_transcript(video_id, use_cache=False)
+    ytsum.get_transcript(video_id, read_cache=False)
     assert fetch.call_count == 2
 
 
@@ -664,8 +664,8 @@ def test_invalid_transcript_cache_is_replaced(monkeypatch, content):
     fetch = Mock(return_value=DATA)
     monkeypatch.setattr(ytsum, "fetch_transcript", fetch)
 
-    assert ytsum.get_transcript(video_id, use_cache=True) == DATA
-    assert ytsum.get_transcript(video_id, use_cache=True) == DATA
+    assert ytsum.get_transcript(video_id, read_cache=True) == DATA
+    assert ytsum.get_transcript(video_id, read_cache=True) == DATA
     fetch.assert_called_once_with(video_id)
 
 
