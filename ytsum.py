@@ -522,8 +522,12 @@ class GlossaryEntry(TypedDict):
 class SummaryResult(TypedDict):
     video_type: str
     items: list[SummaryItem]
-    glossary: list[GlossaryEntry]
+    glossary: Sequence[GlossaryEntry]
     keywords: list[str]
+
+
+class VideoSummary(SummaryResult):
+    meta: VideoMetadata
 
 
 def _object_schema(properties: dict[str, dict]) -> dict:
@@ -714,6 +718,43 @@ def snap_timestamp(t: int, block_starts: list[int]) -> int:
     return max((s for s in block_starts if s <= t), default=0)
 
 
+def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, int], *, max_items: int,
+              max_words: int | None, focus: str | None, model: str) -> VideoSummary:
+    """Generate a summary, apply the word limit and align timestamps to transcript blocks."""
+    meta = data["meta"]
+    transcript_words = sum(len(text.split()) for _, text in blocks)
+    if max_words is None:
+        max_words = default_word_limit(transcript_words)
+        logger.debug(f"word limit: {max_words} ({WORDS_FRACTION:.0%} of {transcript_words} transcript words, "
+                     f"min {MIN_WORDS}, max {MAX_DEFAULT_WORDS})")
+
+    prompt = build_prompt(data, blocks, max_items=max_items, word_budget=max_words, focus=focus,
+                          known_keywords=vocab_for_prompt(vocab))
+    logger.info(f"Summarising ({model}): {transcript_words:,} transcript words, limit {max_words} words…")
+    result = run_summariser(prompt, model, max_items)
+
+    items = result["items"]
+    if len(items) > max_items:
+        logger.warning(f"Summariser returned {len(items)} points, exceeding the requested maximum of {max_items}.")
+
+    glossary = result["glossary"]
+    allowed = int(max_words * OVERRUN_ALLOWANCE)
+    total = count_words(items, glossary)
+    if total > allowed:
+        logger.info(f"Summary is {total} words, more than 150% of the {max_words}-word limit; "
+                    "dropping the lowest-ranked points")
+        items, glossary = enforce_word_limit(items, allowed, glossary)
+
+    starts = [t for t, _ in blocks]
+    items = [
+        {**item, "start_seconds": snap_timestamp(item["start_seconds"], starts)}
+        for item in items
+    ]
+
+    return {"meta": meta, "video_type": result["video_type"], "items": items, "glossary": glossary,
+            "keywords": result["keywords"]}
+
+
 # --------------------------------------------------------------------------
 # Rendering
 # --------------------------------------------------------------------------
@@ -745,7 +786,7 @@ def _yaml_tag(tag: str) -> str:
     return _yaml_str(tag)
 
 
-def render_frontmatter(summary: dict, created: str) -> str:
+def render_frontmatter(summary: VideoSummary, created: str) -> str:
     """Obsidian properties, using the same keys as Obsidian Web Clipper where possible."""
     meta, video_type = summary["meta"], summary["video_type"]
     lines = [
@@ -768,13 +809,14 @@ def render_frontmatter(summary: dict, created: str) -> str:
     return "\n".join(lines)
 
 
-def render_md(summary: dict, created: str) -> str:
+def render_md(summary: VideoSummary, created: str) -> str:
     """The Markdown note for a summary as returned by summarise()."""
     meta, items, glossary = summary["meta"], summary["items"], summary["glossary"]
     header = f"# [{_md_escape(meta['title'])}]({watch_url(meta['id'])})"
+    duration = meta.get("duration")
     byline = " · ".join(filter(None, [
         meta.get("channel") and _md_escape(meta["channel"]),
-        meta.get("duration") and fmt_time(meta["duration"]),
+        fmt_time(duration) if duration else None,
     ]))
     out = [render_frontmatter(summary, created), "", header, ""]
     if byline:
@@ -877,47 +919,7 @@ def check_args(args: argparse.Namespace) -> None:
         raise YtsumError("--dir cannot be combined with --transcript-only")
 
 
-def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, int], *, max_items: int,
-              max_words: int | None, focus: str | None, model: str) -> dict:
-    """Generate a summary, apply the word limit and align timestamps to transcript blocks.
-
-    Returns {"meta", "video_type", "items", "glossary", "keywords"}.
-    """
-    meta = data["meta"]
-    transcript_words = sum(len(text.split()) for _, text in blocks)
-    if max_words is None:
-        max_words = default_word_limit(transcript_words)
-        logger.debug(f"word limit: {max_words} ({WORDS_FRACTION:.0%} of {transcript_words} transcript words, "
-                     f"min {MIN_WORDS}, max {MAX_DEFAULT_WORDS})")
-
-    prompt = build_prompt(data, blocks, max_items=max_items, word_budget=max_words, focus=focus,
-                          known_keywords=vocab_for_prompt(vocab))
-    logger.info(f"Summarising ({model}): {transcript_words:,} transcript words, limit {max_words} words…")
-    result = run_summariser(prompt, model, max_items)
-
-    items = result["items"]
-    if len(items) > max_items:
-        logger.warning(f"Summariser returned {len(items)} points, exceeding the requested maximum of {max_items}.")
-
-    glossary: Sequence[GlossaryEntry] = result["glossary"]
-    allowed = int(max_words * OVERRUN_ALLOWANCE)
-    total = count_words(items, glossary)
-    if total > allowed:
-        logger.info(f"Summary is {total} words, more than 150% of the {max_words}-word limit; "
-                    "dropping the lowest-ranked points")
-        items, glossary = enforce_word_limit(items, allowed, glossary)
-
-    starts = [t for t, _ in blocks]
-    items = [
-        {**item, "start_seconds": snap_timestamp(item["start_seconds"], starts)}
-        for item in items
-    ]
-
-    return {"meta": meta, "video_type": result["video_type"], "items": items, "glossary": glossary,
-            "keywords": result["keywords"]}
-
-
-def write_output(summary: dict, directory: Path | None) -> None:
+def write_output(summary: VideoSummary, directory: Path | None) -> None:
     """Print the Markdown note, or save it to directory and print its path."""
     meta = summary["meta"]
     content = render_md(summary, date.today().isoformat())
