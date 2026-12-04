@@ -219,17 +219,17 @@ def item(title_words, summary_words, t=0):
             "start_seconds": t}
 
 
-def test_enforce_word_limit_noop():
+def test_trim_summary_within_cutoff():
     items = [item(3, 20), item(3, 20)]
     glossary = [{"term": "t", "definition": "a b c"}]
-    assert ytsum.enforce_word_limit(items, 500, glossary) == (items, glossary)
+    assert ytsum.trim_summary(items, 34, glossary) == (items, glossary)
 
 
-def test_enforce_word_limit_drops_lowest_ranked():
+def test_trim_summary_drops_lowest_ranked():
     items = [item(5, 100, 1), item(5, 100, 2), item(5, 100, 3)]
-    out, _ = ytsum.enforce_word_limit(items, 250)
+    out, _ = ytsum.trim_summary(items, 160)
     assert [i["start_seconds"] for i in out] == [1, 2]
-    assert ytsum.count_words(out) <= 250
+    assert ytsum.count_words(out) <= 240
 
 
 @pytest.mark.parametrize("transcript_words,expected", [
@@ -244,16 +244,28 @@ def test_count_words_includes_glossary():
     assert ytsum.count_words([item(2, 3)], [{"term": "big word", "definition": "one two three"}]) == 10
 
 
-def test_enforce_word_limit_drops_glossary_terms_of_dropped_items():
+def test_trim_summary_drops_glossary_terms_of_dropped_items():
     items = [{"title": "Attention", "summary": " ".join(["s"] * 100), "start_seconds": 1},
              {"title": "Logits", "summary": " ".join(["s"] * 100), "start_seconds": 2}]
     glossary = [{"term": "attention", "definition": "d"}, {"term": "logits", "definition": "d"}]
-    out, gl = ytsum.enforce_word_limit(items, 150, glossary)
+    out, gl = ytsum.trim_summary(items, 100, glossary)
     assert [i["title"] for i in out] == ["Attention"]
     assert [g["term"] for g in gl] == ["attention"]
 
 
-def test_enforce_word_limit_keeps_next_point_when_dropped_glossary_frees_space():
+def test_trim_summary_matches_whole_glossary_terms():
+    items = [
+        {"title": "Paid work", "summary": "Uses a Neural Network.", "start_seconds": 1},
+        {"title": "AI", "summary": "How it can support other tasks.", "start_seconds": 2},
+    ]
+    glossary = [
+        {"term": "AI", "definition": "Artificial intelligence"},
+        {"term": "neural network", "definition": "A learning model"},
+    ]
+    assert ytsum.trim_summary(items, 8, glossary) == (items[:1], glossary[1:])
+
+
+def test_trim_summary_keeps_next_point_when_dropped_glossary_frees_space():
     items = [
         {"title": "Attention", "summary": "Context", "start_seconds": 1},
         {"title": "Embeddings", "summary": "Vectors", "start_seconds": 2},
@@ -263,18 +275,18 @@ def test_enforce_word_limit_keeps_next_point_when_dropped_glossary_frees_space()
         {"term": "Embeddings", "definition": "Vector representations"},
         {"term": "Logits", "definition": "Raw scores before normalisation"},
     ]
-    assert ytsum.enforce_word_limit(items, 7, glossary) == (items[:2], glossary[:1])
+    assert ytsum.trim_summary(items, 5, glossary) == (items[:2], glossary[:1])
 
 
-def test_enforce_word_limit_keeps_glossary_of_kept_items():
+def test_trim_summary_keeps_glossary_of_kept_items():
     items = [item(5, 90)]
     glossary = [{"term": "t", "definition": " ".join(["d"] * 4)} for _ in range(3)]  # 5 words each
-    assert ytsum.enforce_word_limit(items, 100, glossary) == (items, glossary)  # over, but nothing to drop
+    assert ytsum.trim_summary(items, 65, glossary) == (items, glossary)  # over, but nothing to drop
 
 
-def test_enforce_word_limit_keeps_top_item_whole():
+def test_trim_summary_keeps_top_item_whole():
     items = [item(5, 1000)]
-    out, _ = ytsum.enforce_word_limit(items, 500)
+    out, _ = ytsum.trim_summary(items, 300)
     assert out == items
 
 

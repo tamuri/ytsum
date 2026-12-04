@@ -692,20 +692,29 @@ def count_words(items: Sequence[SummaryItem], glossary: Sequence[GlossaryEntry] 
             + sum(len(g["term"].split()) + len(g["definition"].split()) for g in glossary))
 
 
-def enforce_word_limit(
-    items: list[SummaryItem], max_words: int, glossary: Sequence[GlossaryEntry] = ()
+def trim_summary(
+    items: list[SummaryItem], word_target: int, glossary: Sequence[GlossaryEntry] = ()
 ) -> tuple[list[SummaryItem], Sequence[GlossaryEntry]]:
-    """Drop lowest-ranked items until the total (items + glossary) is within max_words.
+    """Drop lowest-ranked items when the summary exceeds the allowed word overrun.
 
-    Glossary terms used only by dropped items go with them. The top item is always
-    kept, so the result can still be over max_words.
+    Recount the glossary after each drop. Always keep the top item.
     """
-    keep = len(items)
-    while keep > 1 and count_words(items[:keep], glossary) > max_words:
-        keep -= 1
-        text = " ".join(f"{i['title']} {i['summary']}" for i in items[:keep]).lower()
-        glossary = [g for g in glossary if g["term"].lower() in text]
-    return items[:keep], glossary
+    cutoff = int(word_target * OVERRUN_ALLOWANCE)
+    original_words = total = count_words(items, glossary)
+    kept = items
+    while total > cutoff and len(kept) > 1:
+        kept = kept[:-1]
+        text = "\n".join(f"{item['title']}\n{item['summary']}" for item in kept)
+        glossary = [
+            entry for entry in glossary
+            if (term := entry["term"].strip())
+            and re.search(rf"(?<!\w){re.escape(term)}(?!\w)", text, re.IGNORECASE)
+        ]
+        total = count_words(kept, glossary)
+    if len(kept) < len(items):
+        logger.info(f"Summary is {original_words} words, more than {OVERRUN_ALLOWANCE:.0%} of the "
+                    f"{word_target}-word limit; dropping the lowest-ranked points")
+    return kept, glossary
 
 
 def snap_timestamp(t: int, block_starts: list[int]) -> int:
@@ -732,13 +741,7 @@ def summarise(transcript: Transcript, vocab: dict[str, int], *, max_items: int,
     if len(items) > max_items:
         logger.warning(f"Summariser returned {len(items)} points, exceeding the requested maximum of {max_items}.")
 
-    glossary = result["glossary"]
-    allowed = int(max_words * OVERRUN_ALLOWANCE)
-    total = count_words(items, glossary)
-    if total > allowed:
-        logger.info(f"Summary is {total} words, more than 150% of the {max_words}-word limit; "
-                    "dropping the lowest-ranked points")
-        items, glossary = enforce_word_limit(items, allowed, glossary)
+    items, glossary = trim_summary(items, max_words, result["glossary"])
 
     starts = [t for t, _ in blocks]
     items = [
