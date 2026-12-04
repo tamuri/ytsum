@@ -148,7 +148,7 @@ GOOD = {"video_type": "explainer", "items": [
 
 
 def test_parse_claude_structured():
-    out = ytsum.parse_claude_output(envelope(GOOD))
+    out = ytsum.parse_summariser_output(envelope(GOOD))
     assert out["video_type"] == "explainer"
     assert [i["start_seconds"] for i in out["items"]] == [372, 100]
     assert [g["term"] for g in out["glossary"]] == ["Tokens", "Embeddings"]
@@ -162,7 +162,7 @@ def test_parse_claude_structured():
 ])
 def test_parse_claude_rejects(bad):
     with pytest.raises(ValueError):
-        ytsum.parse_claude_output(bad)
+        ytsum.parse_summariser_output(bad)
 
 
 @pytest.mark.parametrize("bad", [
@@ -187,7 +187,7 @@ def test_call_claude_reports_last_error_after_retry(monkeypatch):
     ])
     monkeypatch.setattr(ytsum, "run", run)
 
-    with pytest.raises(ytsum.YtsumError, match=r"summarisation failed: .*structured_output\.keywords"):
+    with pytest.raises(ytsum.YtsumError, match=r"summarisation failed: .*structured_output: keywords"):
         ytsum.run_summariser("prompt", "sonnet", max_items=2)
     assert run.call_count == 2
 
@@ -571,7 +571,7 @@ def test_clean_keywords_dedupes():
 
 
 def test_parse_claude_includes_keywords():
-    out = ytsum.parse_claude_output(envelope(dict(GOOD, keywords=["Transformers", "deep learning"])))
+    out = ytsum.parse_summariser_output(envelope(dict(GOOD, keywords=["Transformers", "deep learning"])))
     assert out["keywords"] == ["transformers", "deep-learning"]
 
 

@@ -589,8 +589,8 @@ def build_prompt(data: Transcript, blocks: list[tuple[int, str]], *, max_items: 
     return "\n".join(lines)
 
 
-def parse_claude_output(stdout: str) -> SummaryResult:
-    """Parse `claude -p --output-format json` output into the structured result, keywords cleaned."""
+def parse_summariser_output(stdout: str) -> SummaryResult:
+    """Decode the current summariser's CLI response and validate its payload."""
     try:
         envelope = json.loads(stdout)
     except json.JSONDecodeError as e:
@@ -599,33 +599,41 @@ def parse_claude_output(stdout: str) -> SummaryResult:
         raise ValueError("claude response was not a JSON object")
     if envelope.get("is_error"):
         raise ValueError(f"claude reported an error: {envelope.get('result') or envelope.get('subtype')}")
-    out = envelope.get("structured_output")
-    if not isinstance(out, dict):
-        raise ValueError("claude response had no structured_output object")
-    if not isinstance(out.get("video_type"), str):
-        raise ValueError("claude structured_output.video_type must be a string")
+    payload = envelope.get("structured_output")
+    try:
+        return validate_summary_result(payload)
+    except ValueError as e:
+        raise ValueError(f"claude structured_output: {e}") from None
 
-    items = out.get("items")
+
+def validate_summary_result(payload: object) -> SummaryResult:
+    """Check the summary fields and return a result with normalised keywords."""
+    if not isinstance(payload, dict):
+        raise ValueError("expected a summary object")
+    if not isinstance(payload.get("video_type"), str):
+        raise ValueError("video_type must be a string")
+
+    items = payload.get("items")
     if not isinstance(items, list) or not items:
-        raise ValueError("claude structured_output.items must be a non-empty list")
+        raise ValueError("items must be a non-empty list")
     for item in items:
         if (not isinstance(item, dict) or not isinstance(item.get("title"), str)
                 or not isinstance(item.get("summary"), str)
                 or type(item.get("start_seconds")) is not int):
-            raise ValueError("each claude item needs a title, summary and integer start_seconds")
+            raise ValueError("each item needs a title, summary and integer start_seconds")
 
-    glossary = out.get("glossary")
+    glossary = payload.get("glossary")
     if not isinstance(glossary, list) or any(
         not isinstance(entry, dict) or not isinstance(entry.get("term"), str)
         or not isinstance(entry.get("definition"), str) for entry in glossary
     ):
-        raise ValueError("claude structured_output.glossary must be a list of terms and definitions")
+        raise ValueError("glossary must be a list of terms and definitions")
 
-    keywords = out.get("keywords")
+    keywords = payload.get("keywords")
     if not isinstance(keywords, list) or any(not isinstance(keyword, str) for keyword in keywords):
-        raise ValueError("claude structured_output.keywords must be a list of strings")
-    out["keywords"] = _clean_keywords(keywords)
-    return cast(SummaryResult, out)
+        raise ValueError("keywords must be a list of strings")
+    result = {**payload, "keywords": _clean_keywords(keywords)}
+    return cast(SummaryResult, result)
 
 
 def _clean_keywords(raw: list[str]) -> list[str]:
@@ -657,7 +665,7 @@ def run_summariser(prompt: str, model: str, max_items: int) -> SummaryResult:
             last_err = _last_line(proc.stderr) or _last_line(proc.stdout) or f"exit code {proc.returncode}"
         else:
             try:
-                return parse_claude_output(proc.stdout)
+                return parse_summariser_output(proc.stdout)
             except ValueError as e:
                 last_err = str(e)
         say(f"claude attempt {attempt} failed: {last_err}", debug=True)
