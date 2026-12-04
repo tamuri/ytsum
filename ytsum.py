@@ -558,6 +558,11 @@ def _object_schema(properties: dict[str, dict]) -> dict:
 
 
 def output_schema(max_items: int) -> dict:
+    """Describe the desired reply for the summariser.
+
+    The item, glossary and keyword counts guide generation. Local acceptance
+    rules are in validate_summary_result().
+    """
     return _object_schema({
         "video_type": {"type": "string"},
         "items": {
@@ -631,7 +636,12 @@ def parse_summariser_output(stdout: str) -> SummaryResult:
 
 
 def validate_summary_result(payload: object) -> SummaryResult:
-    """Check the summary fields and return a result with normalised keywords."""
+    """Require the fields and types needed downstream, including at least one item.
+
+    Accept extra items, any glossary length, and empty keyword lists. The caller
+    warns about excess items, trims by word count, and snaps integer timestamps
+    to transcript block starts. Keywords are normalised before use.
+    """
     if not isinstance(payload, dict):
         raise ValueError("expected a summary object")
     if not isinstance(payload.get("video_type"), str):
@@ -911,9 +921,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="requested maximum number of points (default 8). Warns if the summariser returns more")
     p.add_argument("--max-words", type=int, default=None,
                    help=f"total word limit for the summary including the glossary (default: "
-                        f"10%% of the transcript's words, at least {MIN_WORDS}; "
+                        f"{WORDS_FRACTION:.0%}% of the transcript's words, at least {MIN_WORDS}; "
                         f"at most {MAX_DEFAULT_WORDS}; a value given here is used as is). The summariser aims for it; "
-                        f"anything over 150%% loses its lowest-ranked points")
+                        f"above {OVERRUN_ALLOWANCE:.0%}%, ytsum drops lowest-ranked points as needed and keeps "
+                        "the top point")
     p.add_argument("--focus", help="what to focus on instead of the automatic guess, e.g. 'practical tips'")
     p.add_argument("--model", default=DEFAULT_MODEL,
                    help=f"model passed to the summariser (default {DEFAULT_MODEL})")

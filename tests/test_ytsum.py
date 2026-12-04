@@ -437,6 +437,7 @@ def test_cli_help_renders(capsys):
     assert e.value.code == 0
     out = " ".join(capsys.readouterr().out.split())
     assert "10% of the transcript's words, at least 120; at most 750; a value given here is used as is" in out
+    assert "above 150%, ytsum drops lowest-ranked points as needed and keeps the top point" in out
 
 
 def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
