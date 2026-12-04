@@ -320,7 +320,7 @@ def test_render_md():
     assert "published: 2024-04-01" in fm
     assert "created: 2026-11-29" in fm
     assert 'duration: "27:14"' in fm
-    assert "tags:\n  - youtube\n  - summary" in fm
+    assert 'tags:\n  - "youtube"\n  - "summary"' in fm
     assert "# [Transformers](https://youtu.be/wjZofJX0v4M)" in body
     assert "1. **Attention shares context** — [▶ 6:12](https://youtu.be/wjZofJX0v4M?t=372)\n" \
            "   Tokens exchange meaning." in body
@@ -800,8 +800,8 @@ def test_build_prompt_lists_known_keywords():
 def test_frontmatter_tags_include_keywords():
     keywords = ["machine-learning", "true", "3d-printing", "münchen"]
     fm = ytsum.render_frontmatter(summary_of(keywords=keywords), "2026-11-30")
-    assert fm.endswith('tags:\n  - youtube\n  - summary\n  - machine-learning\n  - "true"\n'
-                       '  - "3d-printing"\n  - münchen\n---')
+    assert fm.endswith('tags:\n  - "youtube"\n  - "summary"\n  - "machine-learning"\n  - "true"\n'
+                       '  - "3d-printing"\n  - "münchen"\n---')
 
 
 def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
@@ -815,7 +815,7 @@ def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
     assert ytsum.main(["wjZofJX0v4M", "--keywords-file", str(kw_file)]) == 0
     out, err = capsys.readouterr()
     assert "Existing keywords (reuse where they fit): machine-learning, physics" in summarise.call_args.args[0]
-    assert "tags:\n  - youtube\n  - summary\n  - machine-learning\n  - transformers\n---" in out
+    assert 'tags:\n  - "youtube"\n  - "summary"\n  - "machine-learning"\n  - "transformers"\n---' in out
     assert "\nKeywords: reused machine-learning; new transformers" in err
     assert json.loads(kw_file.read_text()) == {"machine-learning": 5, "physics": 1, "transformers": 1}
 

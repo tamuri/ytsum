@@ -18,12 +18,12 @@ created: 2026-11-29
 duration: "27:14"
 video_type: "Explainer / lecture"
 tags:
-  - youtube
-  - summary
-  - transformers
-  - large-language-model
-  - word-embedding
-  - deep-learning
+  - "youtube"
+  - "summary"
+  - "transformers"
+  - "large-language-model"
+  - "word-embedding"
+  - "deep-learning"
 ---
 
 # [Transformers, the tech behind LLMs | Deep Learning Chapter 5](https://youtu.be/wjZofJX0v4M)

@@ -806,16 +806,6 @@ def _iso_date(yyyymmdd: str | None) -> str | None:
     return None
 
 
-_YAML_SPECIAL = {"true", "false", "yes", "no", "on", "off", "null", "y", "n", "~"}
-
-
-def _yaml_tag(tag: str) -> str:
-    """Plain scalar like Obsidian writes, quoted only when YAML would read it as non-text."""
-    if re.fullmatch(r"[^\W\d][\w-]*", tag) and tag not in _YAML_SPECIAL:
-        return tag
-    return _yaml_str(tag)
-
-
 def render_frontmatter(summary: VideoSummary, created: str) -> str:
     """Obsidian properties, using the same keys as Obsidian Web Clipper where possible."""
     meta, video_type = summary["meta"], summary["video_type"]
@@ -834,7 +824,7 @@ def render_frontmatter(summary: VideoSummary, created: str) -> str:
     if video_type:
         lines.append(f"video_type: {_yaml_str(video_type)}")
     lines.append("tags:")
-    lines += [f"  - {_yaml_tag(t)}" for t in (*FIXED_TAGS, *summary["keywords"])]
+    lines += [f"  - {_yaml_str(tag)}" for tag in (*FIXED_TAGS, *summary["keywords"])]
     lines.append("---")
     return "\n".join(lines)
 
