@@ -522,12 +522,8 @@ def _object_schema(properties: dict[str, dict]) -> dict:
     }
 
 
+# Count limits guide generation. validate_summary_result() can accept replies outside them.
 def output_schema(max_items: int) -> dict:
-    """Describe the desired reply for the summariser.
-
-    The item, glossary and keyword counts guide generation. Local acceptance
-    rules are in validate_summary_result().
-    """
     return _object_schema({
         "video_type": {"type": "string"},
         "items": {
@@ -584,16 +580,16 @@ def build_prompt(transcript: Transcript, *, max_items: int,
 
 
 def parse_summariser_output(stdout: str) -> SummaryResult:
-    """Decode the current summariser's CLI response and validate its payload."""
     try:
-        envelope = json.loads(stdout)
+        cli_response = json.loads(stdout)
     except json.JSONDecodeError as e:
         raise ValueError(f"claude did not return JSON: {e}") from None
-    if not isinstance(envelope, dict):
+    if not isinstance(cli_response, dict):
         raise ValueError("claude response was not a JSON object")
-    if envelope.get("is_error"):
-        raise ValueError(f"claude reported an error: {envelope.get('result') or envelope.get('subtype')}")
-    payload = envelope.get("structured_output")
+    if cli_response.get("is_error"):
+        detail = cli_response.get("result") or cli_response.get("subtype")
+        raise ValueError(f"claude reported an error: {detail}")
+    payload = cli_response.get("structured_output")
     try:
         return validate_summary_result(payload)
     except ValueError as e:
@@ -601,12 +597,6 @@ def parse_summariser_output(stdout: str) -> SummaryResult:
 
 
 def validate_summary_result(payload: object) -> SummaryResult:
-    """Require the fields and types needed downstream, including at least one item.
-
-    Accept extra items, any glossary length, and empty keyword lists. The caller
-    warns about excess items, trims by word count, and snaps integer timestamps
-    to transcript block starts. Keywords are normalised before use.
-    """
     if not isinstance(payload, dict):
         raise ValueError("expected a summary object")
     if not isinstance(payload.get("video_type"), str):
@@ -636,12 +626,11 @@ def validate_summary_result(payload: object) -> SummaryResult:
 
 
 def _clean_keywords(raw: list[str]) -> list[str]:
-    """Normalise and de-duplicate keywords, dropping any that normalise to nothing."""
-    seen: list[str] = []
-    for k in raw:
-        if (kw := normalise_keyword(k)) and kw not in seen:
-            seen.append(kw)
-    return seen
+    cleaned: list[str] = []
+    for raw_keyword in raw:
+        if (keyword := normalise_keyword(raw_keyword)) and keyword not in cleaned:
+            cleaned.append(keyword)
+    return cleaned
 
 
 def run_summariser(prompt: str, model: str, max_items: int) -> SummaryResult:
@@ -655,23 +644,23 @@ def run_summariser(prompt: str, model: str, max_items: int) -> SummaryResult:
         "--tools", "",
         "--no-session-persistence",
     ]
-    attempts = 2  # one retry on an unusable answer
-    last_err = ""
-    for attempt in range(1, attempts + 1):
-        # Run from an empty directory so no project CLAUDE.md is picked up.
+    max_attempts = 2
+    last_error = ""
+    for attempt in range(1, max_attempts + 1):
+        # Avoid loading the caller's project CLAUDE.md.
         with tempfile.TemporaryDirectory(prefix="ytsum-claude-") as cwd:
             proc = run(cmd, input=prompt, cwd=cwd)
         if proc.returncode != 0:
-            last_err = _last_line(proc.stderr) or _last_line(proc.stdout) or f"exit code {proc.returncode}"
+            last_error = _last_line(proc.stderr) or _last_line(proc.stdout) or f"exit code {proc.returncode}"
         else:
             try:
                 return parse_summariser_output(proc.stdout)
             except ValueError as e:
-                last_err = str(e)
-        logger.debug(f"Summariser attempt {attempt} failed: {last_err}")
-        if attempt < attempts:
-            logger.info(f"Summariser returned an unusable answer; retrying ({attempt + 1}/{attempts})")
-    raise YtsumError(f"summarisation failed: {last_err}")
+                last_error = str(e)
+        logger.debug(f"Summariser attempt {attempt} failed: {last_error}")
+        if attempt < max_attempts:
+            logger.info(f"Summariser returned an unusable answer; retrying ({attempt + 1}/{max_attempts})")
+    raise YtsumError(f"summarisation failed: {last_error}")
 
 
 # Post-processing
