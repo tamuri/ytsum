@@ -540,13 +540,36 @@ def parse_claude_output(stdout: str) -> dict:
         envelope = json.loads(stdout)
     except json.JSONDecodeError as e:
         raise ValueError(f"claude did not return JSON: {e}") from None
+    if not isinstance(envelope, dict):
+        raise ValueError("claude response was not a JSON object")
     if envelope.get("is_error"):
         raise ValueError(f"claude reported an error: {envelope.get('result') or envelope.get('subtype')}")
     out = envelope.get("structured_output")
-    # --json-schema guarantees the shape of structured_output, so only check that it is there.
-    if not out or not out.get("items"):
-        raise ValueError("claude response had no structured output with items")
-    out["keywords"] = _clean_keywords(out["keywords"])
+    if not isinstance(out, dict):
+        raise ValueError("claude response had no structured_output object")
+    if not isinstance(out.get("video_type"), str):
+        raise ValueError("claude structured_output.video_type must be a string")
+
+    items = out.get("items")
+    if not isinstance(items, list) or not items:
+        raise ValueError("claude structured_output.items must be a non-empty list")
+    for item in items:
+        if (not isinstance(item, dict) or not isinstance(item.get("title"), str)
+                or not isinstance(item.get("summary"), str)
+                or type(item.get("start_seconds")) is not int):
+            raise ValueError("each claude item needs a title, summary and integer start_seconds")
+
+    glossary = out.get("glossary")
+    if not isinstance(glossary, list) or any(
+        not isinstance(entry, dict) or not isinstance(entry.get("term"), str)
+        or not isinstance(entry.get("definition"), str) for entry in glossary
+    ):
+        raise ValueError("claude structured_output.glossary must be a list of terms and definitions")
+
+    keywords = out.get("keywords")
+    if not isinstance(keywords, list) or any(not isinstance(keyword, str) for keyword in keywords):
+        raise ValueError("claude structured_output.keywords must be a list of strings")
+    out["keywords"] = _clean_keywords(keywords)
     return out
 
 
