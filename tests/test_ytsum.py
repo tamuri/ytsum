@@ -442,24 +442,42 @@ def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
 
 # Progress and cache
 
-def _stub_run(monkeypatch, data, fresh: bool):
-    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: VALID_SUMMARY_RESULT)
-    if fresh:
-        def fake_fetch(*a, **k):
-            ytsum.logger.info("Fetching video information…")
-            ytsum.logger.info("Downloading transcript (en, human-written)…")
-            return data
-        monkeypatch.setattr(ytsum, "fetch_transcript", fake_fetch)
-    else:
-        cache = ytsum.cache_file_for("wjZofJX0v4M")
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(data))
-        monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: pytest.fail("should use cache"))
-
-
 DATA = {"meta": dict(META, upload_date=None, language="en", chapters=[]),
         "track": {"key": "en", "auto": False, "lang": "en"},
         "pieces": [(0.0, "hello there."), (30.0, "general remarks.")]}
+
+
+def _stub_cached_run(monkeypatch):
+    monkeypatch.setattr(ytsum, "run_summariser", Mock(return_value=VALID_SUMMARY_RESULT))
+    cache = ytsum.cache_file_for(DATA["meta"]["id"])
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(DATA))
+    monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: pytest.fail("should use cache"))
+
+
+@pytest.fixture
+def stub_fresh_run(monkeypatch):
+    info = dict(META, language="en", subtitles={"en": [{"ext": "json3"}]})
+    captions = {"events": [
+        {"tStartMs": 0, "segs": [{"utf8": "[Music] hello\nthere."}]},
+        {"tStartMs": 30_000, "segs": [{"utf8": "general remarks."}]},
+    ]}
+
+    def fake_run(cmd):
+        assert cmd[0] == "yt-dlp"
+        if "-J" in cmd:
+            return CompletedProcess(cmd, 0, stdout=json.dumps(info))
+        info_path = Path(cmd[cmd.index("--load-info-json") + 1])
+        assert json.loads(info_path.read_text()) == info
+        output_stem = Path(cmd[cmd.index("-o") + 1])
+        output_stem.with_suffix(".en.json3").write_text(json.dumps(captions))
+        return CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(ytsum.shutil, "which", lambda tool: "/bin/" + tool)
+    monkeypatch.setattr(ytsum, "run", fake_run)
+    summarise = Mock(return_value=VALID_SUMMARY_RESULT)
+    monkeypatch.setattr(ytsum, "run_summariser", summarise)
+    return summarise
 
 
 SUMMARISING = f"Summarising ({ytsum.DEFAULT_MODEL}): 4 transcript words, limit 120 words…"
@@ -480,24 +498,31 @@ def test_cli_warns_and_writes_summary_when_item_limit_is_exceeded(monkeypatch, c
     run.assert_called_once()
 
 
-def test_progress_fresh_download(monkeypatch, capsys):
-    _stub_run(monkeypatch, DATA, fresh=True)
+def test_progress_fresh_download(stub_fresh_run, capsys):
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     out, err = capsys.readouterr()
     lines = err.splitlines()
-    assert lines[:3] == ["Fetching video information…", "Downloading transcript (en, human-written)…", SUMMARISING]
+    assert lines[:4] == [
+        "Fetching video information…",
+        '"Transformers" (27:14)',
+        "Downloading transcript (en, human-written)…",
+        SUMMARISING,
+    ]
     assert lines[-1].startswith("Done: 2 points, 26 words, 2 glossary terms, in ")
     assert "Fetching" not in out
+    stub_fresh_run.assert_called_once()
+    prompt = stub_fresh_run.call_args.args[0]
+    assert "<transcript>\n[t=0] hello there.\n[t=30] general remarks.\n</transcript>" in prompt
 
 
 def test_progress_cached(monkeypatch, capsys):
-    _stub_run(monkeypatch, DATA, fresh=False)
+    _stub_cached_run(monkeypatch)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert capsys.readouterr().err.splitlines()[:2] == ["Loading cached transcript…", SUMMARISING]
 
 
 def test_cached_transcript_only_works_without_external_tools(monkeypatch, capsys):
-    _stub_run(monkeypatch, DATA, fresh=False)
+    _stub_cached_run(monkeypatch)
     monkeypatch.setattr(ytsum.shutil, "which", lambda _: None)
     assert ytsum.main(["wjZofJX0v4M", "--transcript-only"]) == 0
     out, err = capsys.readouterr()
@@ -506,7 +531,7 @@ def test_cached_transcript_only_works_without_external_tools(monkeypatch, capsys
 
 
 def test_progress_verbose_adds_debug_lines(monkeypatch, capsys):
-    _stub_run(monkeypatch, DATA, fresh=False)
+    _stub_cached_run(monkeypatch)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert "word limit: 120" not in capsys.readouterr().err
     assert ytsum.main(["wjZofJX0v4M", "-v"]) == 0
@@ -548,8 +573,7 @@ def test_invalid_transcript_cache_is_replaced(monkeypatch, content):
     fetch.assert_called_once_with(video_id)
 
 
-def test_progress_quiet(monkeypatch, capsys):
-    _stub_run(monkeypatch, DATA, fresh=True)
+def test_progress_quiet(stub_fresh_run, capsys):
     assert ytsum.main(["wjZofJX0v4M", "-q"]) == 0
     out, err = capsys.readouterr()
     assert err == "" and out.startswith("---")
@@ -557,7 +581,7 @@ def test_progress_quiet(monkeypatch, capsys):
 
 def test_progress_reports_trimming(monkeypatch, capsys):
     long = {"video_type": "talk", "keywords": [], "glossary": [], "items": [item(5, 100, n) for n in range(3)]}
-    _stub_run(monkeypatch, DATA, fresh=False)
+    _stub_cached_run(monkeypatch)
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: long)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert "Summary is 315 words, more than 150% of the 120-word limit; dropping the lowest-ranked points" \
@@ -567,7 +591,7 @@ def test_progress_reports_trimming(monkeypatch, capsys):
 def test_progress_done_line_singular(monkeypatch, capsys):
     one = dict(VALID_SUMMARY_RESULT, video_type="talk", items=VALID_SUMMARY_RESULT["items"][:1],
                glossary=VALID_SUMMARY_RESULT["glossary"][:1])
-    _stub_run(monkeypatch, DATA, fresh=False)
+    _stub_cached_run(monkeypatch)
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: one)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert "Done: 1 point, 14 words, 1 glossary term, in " in capsys.readouterr().err
@@ -575,7 +599,7 @@ def test_progress_done_line_singular(monkeypatch, capsys):
 
 def test_run_does_not_modify_summary_result(monkeypatch):
     result = json.loads(json.dumps(VALID_SUMMARY_RESULT))
-    _stub_run(monkeypatch, DATA, fresh=False)
+    _stub_cached_run(monkeypatch)
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: result)
     assert ytsum.main(["wjZofJX0v4M", "-q", "--max-words", "10"]) == 0  # trims and links
     assert result == VALID_SUMMARY_RESULT
@@ -589,7 +613,7 @@ def test_run_does_not_modify_summary_result(monkeypatch):
 ])
 def test_trim_only_above_150_percent(monkeypatch, capsys, summary_words, expected_items):
     long = {"video_type": "talk", "keywords": [], "glossary": [], "items": [item(5, summary_words, n) for n in range(3)]}
-    _stub_run(monkeypatch, DATA, fresh=False)
+    _stub_cached_run(monkeypatch)
     summarise = Mock(return_value=long)
     monkeypatch.setattr(ytsum, "run_summariser", summarise)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
@@ -657,7 +681,7 @@ def test_load_keywords_normalises_hand_edited_keys(tmp_path):
 def test_cli_broken_keywords_file_is_not_overwritten(tmp_path, monkeypatch, capsys):
     kw_file = tmp_path / "keywords.json"
     kw_file.write_text('{"ai": 3,')
-    _stub_run(monkeypatch, DATA, fresh=False)
+    _stub_cached_run(monkeypatch)
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: pytest.fail("should stop before summarising"))
     assert ytsum.main(["wjZofJX0v4M", "--keywords-file", str(kw_file)]) != 0
     assert "cannot read keywords file" in capsys.readouterr().err
@@ -691,7 +715,7 @@ def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
     kw_file.write_text('{"machine-learning": 4, "physics": 1}')
     result = dict(VALID_SUMMARY_RESULT, keywords=["machine-learning", "transformers"])
     summarise = Mock(return_value=result)
-    _stub_run(monkeypatch, DATA, fresh=False)
+    _stub_cached_run(monkeypatch)
     monkeypatch.setattr(ytsum, "run_summariser", summarise)
     assert ytsum.main(["wjZofJX0v4M", "--keywords-file", str(kw_file)]) == 0
     out, err = capsys.readouterr()
@@ -702,14 +726,14 @@ def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
 
 
 def test_cli_default_keywords_file_location(monkeypatch, tmp_path):
-    _stub_run(monkeypatch, DATA, fresh=False)
+    _stub_cached_run(monkeypatch)
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: dict(VALID_SUMMARY_RESULT, keywords=["ai"]))
     assert ytsum.main(["wjZofJX0v4M", "-q"]) == 0
     assert json.loads((tmp_path / "data" / "ytsum" / "keywords.json").read_text()) == {"ai": 1}
 
 
 def test_cli_failed_run_does_not_record_keywords(monkeypatch, tmp_path):
-    _stub_run(monkeypatch, DATA, fresh=False)
+    _stub_cached_run(monkeypatch)
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: dict(VALID_SUMMARY_RESULT, keywords=["ai"]))
     bad_dir = tmp_path / "file"
     bad_dir.write_text("not a directory")
