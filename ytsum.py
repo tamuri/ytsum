@@ -374,26 +374,16 @@ def default_keywords_file() -> Path:
 
 
 def normalise_keyword(kw: str) -> str | None:
-    """Turn free text into a valid Obsidian tag: lowercase, hyphenated, letters/digits/'-' only.
-
-    '/' is replaced too: in Obsidian it would create a nested tag.
-
-    Returns None if nothing usable is left (Obsidian tags must contain a non-digit).
-    """
-    kw = kw.strip().lstrip("#").lower()
-    kw = re.sub(r"[\s_/]+", "-", kw)
-    kw = re.sub(r"[^\w-]", "", kw)           # \w keeps accented letters, which Obsidian allows
-    kw = re.sub(r"-{2,}", "-", kw).strip("-")
-    if not kw or kw.isdigit() or kw in FIXED_TAGS:
+    keyword = kw.strip().lstrip("#").lower()
+    keyword = re.sub(r"[\s_/]+", "-", keyword)  # A slash creates a nested Obsidian tag.
+    keyword = re.sub(r"[^\w-]", "", keyword)  # Keep accented letters.
+    keyword = re.sub(r"-{2,}", "-", keyword).strip("-")
+    if not keyword or keyword.isdigit() or keyword in FIXED_TAGS:
         return None
-    return kw
+    return keyword
 
 
 def load_keywords(path: Path) -> dict[str, int]:
-    """Return {keyword: times used}; a missing file is an empty vocabulary.
-
-    A file that cannot be read stops the run, because saving would replace it.
-    """
     if not path.exists():
         return {}
     try:
@@ -401,17 +391,17 @@ def load_keywords(path: Path) -> dict[str, int]:
         if not isinstance(raw, dict):
             raise ValueError("expected a JSON object of keywords and their counts")
     except (OSError, ValueError) as e:
+        # Stop here to avoid overwriting an unreadable vocabulary.
         raise YtsumError(f"cannot read keywords file {path}: {e}\n"
                          f"Fix the file, or delete it to start a new keyword list.") from None
     vocab: dict[str, int] = {}
-    for k, v in raw.items():
-        if (kw := normalise_keyword(str(k))) and isinstance(v, int):
-            vocab[kw] = vocab.get(kw, 0) + v
+    for raw_keyword, count in raw.items():
+        if (keyword := normalise_keyword(str(raw_keyword))) and isinstance(count, int):
+            vocab[keyword] = vocab.get(keyword, 0) + count
     return vocab
 
 
 def record_keywords(path: Path, vocab: dict[str, int], keywords: list[str]) -> None:
-    """Count this run's keywords in the vocabulary file and report which were new."""
     if not keywords:
         return
     counts = dict(vocab)
@@ -419,10 +409,9 @@ def record_keywords(path: Path, vocab: dict[str, int], keywords: list[str]) -> N
         counts[k] = counts.get(k, 0) + 1
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Write a temporary file and rename it, so an interrupted write cannot damage the vocabulary.
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(dict(sorted(counts.items())), indent=1, ensure_ascii=False) + "\n")
-        os.replace(tmp, path)
+        temp_path = path.with_suffix(".json.tmp")
+        temp_path.write_text(json.dumps(dict(sorted(counts.items())), indent=1, ensure_ascii=False) + "\n")
+        os.replace(temp_path, path)  # Replace atomically to protect against interrupted writes.
     except OSError as e:
         logger.info(f"Could not update keywords file {path}: {e.strerror}")
     reused = [k for k in keywords if k in vocab]
