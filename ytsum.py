@@ -732,13 +732,12 @@ def summarise(transcript: Transcript, vocab: dict[str, int], *, max_items: int,
 
 
 def _yaml_str(s: str) -> str:
-    # A JSON string is a valid YAML double-quoted scalar, which handles colons, quotes, '#', etc.
+    # JSON string quoting works for YAML scalars.
     return json.dumps(s, ensure_ascii=False)
 
 
-def _md_escape(s: str) -> str:
-    """Escape characters that would break Markdown link text or emphasis."""
-    return re.sub(r"([\\\[\]*_`])", r"\\\1", s)
+def _escape_markdown_label(text: str) -> str:
+    return re.sub(r"([\\\[\]*_`])", r"\\\1", text)
 
 
 def _iso_date(yyyymmdd: str | None) -> str | None:
@@ -748,8 +747,8 @@ def _iso_date(yyyymmdd: str | None) -> str | None:
 
 
 def render_frontmatter(summary: VideoSummary, created: str) -> str:
-    """Obsidian properties, using the same keys as Obsidian Web Clipper where possible."""
     meta, video_type = summary["meta"], summary["video_type"]
+    # Match Obsidian Web Clipper property names where possible.
     lines = [
         "---",
         f"title: {_yaml_str(meta['title'])}",
@@ -771,32 +770,31 @@ def render_frontmatter(summary: VideoSummary, created: str) -> str:
 
 
 def render_md(summary: VideoSummary, created: str) -> str:
-    """The Markdown note for a summary as returned by summarise()."""
     meta, items, glossary = summary["meta"], summary["items"], summary["glossary"]
-    header = f"# [{_md_escape(meta['title'])}]({watch_url(meta['id'])})"
+    header = f"# [{_escape_markdown_label(meta['title'])}]({watch_url(meta['id'])})"
     duration = meta.get("duration")
     byline = " · ".join(filter(None, [
-        meta.get("channel") and _md_escape(meta["channel"]),
+        meta.get("channel") and _escape_markdown_label(meta["channel"]),
         fmt_time(duration) if duration else None,
     ]))
-    out = [render_frontmatter(summary, created), "", header, ""]
+    lines = [render_frontmatter(summary, created), "", header, ""]
     if byline:
-        out += [byline, ""]
-    for n, it in enumerate(items, 1):
-        prefix = f"{n}. "
+        lines += [byline, ""]
+    for number, item in enumerate(items, 1):
+        prefix = f"{number}. "
         indent = " " * len(prefix)
-        start = it["start_seconds"]
-        url = watch_url(meta["id"], start)
-        out.append(f"{prefix}**{_md_escape(it['title'])}** — "
-                   f"[▶ {fmt_time(start)}]({url})")
-        out.append(indent + it["summary"])
-        out.append("")
+        start_seconds = item["start_seconds"]
+        url = watch_url(meta["id"], start_seconds)
+        lines.append(f"{prefix}**{_escape_markdown_label(item['title'])}** — "
+                     f"[▶ {fmt_time(start_seconds)}]({url})")
+        lines.append(indent + item["summary"])
+        lines.append("")
     if glossary:
-        out += ["## Glossary", ""]
-        out += [f"- **{_md_escape(g['term'])}**: {g['definition']}" for g in glossary]
-        out.append("")
-    out.append(f"Word count: {count_words(items, glossary)}")
-    return "\n".join(out) + "\n"
+        lines += ["## Glossary", ""]
+        lines += [f"- **{_escape_markdown_label(entry['term'])}**: {entry['definition']}" for entry in glossary]
+        lines.append("")
+    lines.append(f"Word count: {count_words(items, glossary)}")
+    return "\n".join(lines) + "\n"
 
 
 # Saving to a directory
