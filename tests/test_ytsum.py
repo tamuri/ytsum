@@ -428,8 +428,8 @@ def _stub_run(monkeypatch, data, fresh: bool):
     monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: VALID_SUMMARY_RESULT)
     if fresh:
         def fake_fetch(*a, **k):
-            ytsum.say("Fetching video information…")
-            ytsum.say("Downloading transcript (en, human-written)…")
+            ytsum.logger.info("Fetching video information…")
+            ytsum.logger.info("Downloading transcript (en, human-written)…")
             return data
         monkeypatch.setattr(ytsum, "fetch_transcript", fake_fetch)
     else:

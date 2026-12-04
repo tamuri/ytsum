@@ -43,11 +43,6 @@ class YtsumError(Exception):
 logger = logging.getLogger("ytsum")
 
 
-def say(msg: str, debug: bool = False) -> None:
-    """Report progress on stderr (stdout carries only the output). -q hides it; debug lines need -v."""
-    logger.log(logging.DEBUG if debug else logging.INFO, msg)
-
-
 def configure_output(quiet: bool, verbose: bool) -> None:
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("%(message)s"))
@@ -57,7 +52,8 @@ def configure_output(quiet: bool, verbose: bool) -> None:
 
 
 def run(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    say("$ " + " ".join(cmd if len(" ".join(cmd)) < 300 else cmd[:6] + ["..."]), debug=True)
+    command = " ".join(cmd)
+    logger.debug("$ %s", command if len(command) < 300 else " ".join(cmd[:6] + ["..."]))
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
@@ -232,7 +228,7 @@ def fetch_transcript(video_id: str) -> Transcript:
     url = f"https://www.youtube.com/watch?v={video_id}"
     with tempfile.TemporaryDirectory(prefix="ytsum-") as tmp:
         tmpdir = Path(tmp)
-        say("Fetching video information…")
+        logger.info("Fetching video information…")
         proc = run(["yt-dlp", "-J", "--skip-download", "--no-warnings", "--no-playlist", url])
         if proc.returncode != 0:
             raise YtsumError(f"yt-dlp failed: {_last_line(proc.stderr)}")
@@ -257,8 +253,8 @@ def fetch_transcript(video_id: str) -> Transcript:
         if choice is None:
             raise YtsumError("this video has no captions or auto-generated transcript")
         key, is_auto = choice
-        say(f'"{meta["title"]}" ({fmt_time(meta["duration"])})')
-        say(f"Downloading transcript ({key}, {'auto-generated' if is_auto else 'human-written'})…")
+        logger.info(f'"{meta["title"]}" ({fmt_time(meta["duration"])})')
+        logger.info(f"Downloading transcript ({key}, {'auto-generated' if is_auto else 'human-written'})…")
 
         sub_flag = "--write-auto-subs" if is_auto else "--write-subs"
         proc = run([
@@ -341,17 +337,17 @@ def get_transcript(video_id: str, use_cache: bool) -> tuple[Transcript, list[tup
     if use_cache and cache_file.exists():
         try:
             data = read_cached_transcript(cache_file)
-            say("Loading cached transcript…")
-            say(f"using cached transcript {cache_file}", debug=True)
+            logger.info("Loading cached transcript…")
+            logger.debug(f"using cached transcript {cache_file}")
         except (OSError, ValueError, OverflowError) as e:
-            say(f"could not use cached transcript {cache_file}: {e}; refetching", debug=True)
+            logger.debug(f"could not use cached transcript {cache_file}: {e}; refetching")
     if data is None:
         data = fetch_transcript(video_id)
         try:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
             cache_file.write_text(json.dumps(data))
         except OSError as e:
-            say(f"could not write cache: {e}", debug=True)
+            logger.debug(f"could not write cache: {e}")
     return data, make_blocks(data["pieces"])
 
 
@@ -420,13 +416,15 @@ def record_keywords(path: Path, vocab: dict[str, int], keywords: list[str]) -> N
         tmp.write_text(json.dumps(dict(sorted(counts.items())), indent=1, ensure_ascii=False) + "\n")
         os.replace(tmp, path)
     except OSError as e:
-        say(f"Could not update keywords file {path}: {e.strerror}")
+        logger.info(f"Could not update keywords file {path}: {e.strerror}")
     reused = [k for k in keywords if k in vocab]
     new = [k for k in keywords if k not in vocab]
-    say("Keywords: " + "; ".join(filter(None, [
-        reused and "reused " + ", ".join(reused),
-        new and "new " + ", ".join(new),
-    ])))
+    changes = []
+    if reused:
+        changes.append("reused " + ", ".join(reused))
+    if new:
+        changes.append("new " + ", ".join(new))
+    logger.info("Keywords: %s", "; ".join(changes))
 
 
 def vocab_for_prompt(vocab: dict[str, int]) -> list[str]:
@@ -516,49 +514,43 @@ class SummaryResult(TypedDict):
     keywords: list[str]
 
 
-def output_schema(max_items: int) -> dict:
+def _object_schema(properties: dict[str, dict]) -> dict:
     return {
         "type": "object",
-        "properties": {
-            "video_type": {"type": "string"},
-            "items": {
-                "type": "array",
-                "minItems": 1,
-                "maxItems": max_items,
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "title": {"type": "string"},
-                        "summary": {"type": "string"},
-                        "start_seconds": {"type": "integer", "minimum": 0},
-                    },
-                    "required": ["title", "summary", "start_seconds"],
-                    "additionalProperties": False,
-                },
-            },
-            "glossary": {
-                "type": "array",
-                "maxItems": MAX_GLOSSARY,
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "term": {"type": "string"},
-                        "definition": {"type": "string"},
-                    },
-                    "required": ["term", "definition"],
-                    "additionalProperties": False,
-                },
-            },
-            "keywords": {
-                "type": "array",
-                "minItems": MIN_KEYWORDS,
-                "maxItems": MAX_KEYWORDS,
-                "items": {"type": "string"},
-            },
-        },
-        "required": ["video_type", "items", "glossary", "keywords"],
+        "properties": properties,
+        "required": list(properties),
         "additionalProperties": False,
     }
+
+
+def output_schema(max_items: int) -> dict:
+    return _object_schema({
+        "video_type": {"type": "string"},
+        "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": max_items,
+            "items": _object_schema({
+                "title": {"type": "string"},
+                "summary": {"type": "string"},
+                "start_seconds": {"type": "integer", "minimum": 0},
+            }),
+        },
+        "glossary": {
+            "type": "array",
+            "maxItems": MAX_GLOSSARY,
+            "items": _object_schema({
+                "term": {"type": "string"},
+                "definition": {"type": "string"},
+            }),
+        },
+        "keywords": {
+            "type": "array",
+            "minItems": MIN_KEYWORDS,
+            "maxItems": MAX_KEYWORDS,
+            "items": {"type": "string"},
+        },
+    })
 
 
 def build_prompt(data: Transcript, blocks: list[tuple[int, str]], *, max_items: int,
@@ -667,9 +659,9 @@ def run_summariser(prompt: str, model: str, max_items: int) -> SummaryResult:
                 return parse_summariser_output(proc.stdout)
             except ValueError as e:
                 last_err = str(e)
-        say(f"Summariser attempt {attempt} failed: {last_err}", debug=True)
+        logger.debug(f"Summariser attempt {attempt} failed: {last_err}")
         if attempt < attempts:
-            say(f"Summariser returned an unusable answer; retrying ({attempt + 1}/{attempts})")
+            logger.info(f"Summariser returned an unusable answer; retrying ({attempt + 1}/{attempts})")
     raise YtsumError(f"summarisation failed: {last_err}")
 
 
@@ -891,12 +883,12 @@ def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, 
     transcript_words = sum(len(text.split()) for _, text in blocks)
     if max_words is None:
         max_words = default_word_limit(transcript_words)
-        say(f"word limit: {max_words} ({WORDS_FRACTION:.0%} of {transcript_words} transcript words, "
-            f"min {MIN_WORDS}, max {MAX_DEFAULT_WORDS})", debug=True)
+        logger.debug(f"word limit: {max_words} ({WORDS_FRACTION:.0%} of {transcript_words} transcript words, "
+                     f"min {MIN_WORDS}, max {MAX_DEFAULT_WORDS})")
 
     prompt = build_prompt(data, blocks, max_items=max_items, word_budget=max_words, focus=focus,
                           known_keywords=vocab_for_prompt(vocab))
-    say(f"Summarising ({model}): {transcript_words:,} transcript words, limit {max_words} words…")
+    logger.info(f"Summarising ({model}): {transcript_words:,} transcript words, limit {max_words} words…")
     result = run_summariser(prompt, model, max_items)
 
     items = result["items"]
@@ -904,8 +896,8 @@ def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, 
     allowed = int(max_words * OVERRUN_ALLOWANCE)
     total = count_words(items, glossary)
     if total > allowed:
-        say(f"Summary is {total} words, more than 150% of the {max_words}-word limit; "
-            f"dropping the lowest-ranked points")
+        logger.info(f"Summary is {total} words, more than 150% of the {max_words}-word limit; "
+                    "dropping the lowest-ranked points")
         items, glossary = enforce_word_limit(items, allowed, glossary)
 
     starts = [t for t, _ in blocks]
@@ -948,7 +940,7 @@ def main(argv: list[str] | None = None) -> int:
 
         keywords_file = (args.keywords_file or default_keywords_file()).expanduser()
         vocab = load_keywords(keywords_file)
-        say(f"keyword vocabulary: {len(vocab)} keywords from {keywords_file}", debug=True)
+        logger.debug(f"keyword vocabulary: {len(vocab)} keywords from {keywords_file}")
 
         summary = summarise(data, blocks, vocab, max_items=args.max_items, max_words=args.max_words,
                             focus=args.focus, model=args.model)
@@ -957,8 +949,8 @@ def main(argv: list[str] | None = None) -> int:
         record_keywords(keywords_file, vocab, summary["keywords"])
 
         items, glossary = summary["items"], summary["glossary"]
-        say(f"Done: {_plural(len(items), 'point')}, {_plural(count_words(items, glossary), 'word')}, "
-            f"{_plural(len(glossary), 'glossary term')}, in {time.monotonic() - started:.0f}s")
+        logger.info(f"Done: {_plural(len(items), 'point')}, {_plural(count_words(items, glossary), 'word')}, "
+                    f"{_plural(len(glossary), 'glossary term')}, in {time.monotonic() - started:.0f}s")
         return 0
     except YtsumError as e:
         print(f"ytsum: {e}", file=sys.stderr)
