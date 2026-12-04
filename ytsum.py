@@ -162,55 +162,53 @@ def choose_track(meta: dict) -> tuple[str, bool] | None:
     return None
 
 
-_TAG_RE = re.compile(r"\[(?:[A-Za-z ]{1,20})\]")  # [Music], [Applause], ...
+_CAPTION_CUE_RE = re.compile(r"\[(?:[A-Za-z ]{1,20})\]")  # [Music], [Applause]
 _WS_RE = re.compile(r"\s+")
 
 
 def parse_json3(data: object) -> list[tuple[float, str]]:
-    """Turn a YouTube json3 caption file into [(start_seconds, text), ...]."""
     if not isinstance(data, dict):
         raise ValueError("expected a caption object")
-    events = data.get("events", [])
-    if not isinstance(events, list):
+    caption_events = data.get("events", [])
+    if not isinstance(caption_events, list):
         raise ValueError("expected a list of caption events")
 
-    pieces: list[tuple[float, str]] = []
-    for ev in events:
-        segs = ev.get("segs")
-        if not segs:
+    caption_pieces: list[tuple[float, str]] = []
+    for event in caption_events:
+        segments = event.get("segs")
+        if not segments:
             continue
-        text = "".join(s.get("utf8", "") for s in segs)
-        text = _TAG_RE.sub(" ", text)
+        text = "".join(segment.get("utf8", "") for segment in segments)
+        text = _CAPTION_CUE_RE.sub(" ", text)
         text = _WS_RE.sub(" ", text).strip()
         if not text:
             continue
-        start = ev.get("tStartMs", 0) / 1000.0
-        if not math.isfinite(start):
+        start_seconds = event.get("tStartMs", 0) / 1000.0
+        if not math.isfinite(start_seconds):
             raise ValueError("expected a finite caption timestamp")
-        pieces.append((start, text))
-    pieces.sort(key=lambda p: p[0])
-    return pieces
+        caption_pieces.append((start_seconds, text))
+    caption_pieces.sort(key=lambda piece: piece[0])
+    return caption_pieces
 
 
 def make_blocks(
     pieces: Sequence[tuple[float, str]], soft_secs: float = 20.0, hard_secs: float = 35.0
 ) -> list[tuple[int, str]]:
-    """Merge caption pieces into ~20-35s blocks, breaking at sentence ends where possible."""
     blocks: list[tuple[int, str]] = []
-    start = 0.0
-    buf: list[str] = []
+    block_start = 0.0
+    block_lines: list[str] = []
     for timestamp, text in pieces:
-        if buf:
-            elapsed = timestamp - start
-            sentence_end = buf[-1].rstrip().endswith((".", "?", "!", "…"))
-            if elapsed >= hard_secs or (elapsed >= soft_secs and sentence_end):
-                blocks.append((int(start), " ".join(buf)))
-                buf = []
-        if not buf:
-            start = timestamp
-        buf.append(text)
-    if buf:
-        blocks.append((int(start), " ".join(buf)))
+        if block_lines:
+            elapsed = timestamp - block_start
+            ends_sentence = block_lines[-1].rstrip().endswith((".", "?", "!", "…"))
+            if elapsed >= hard_secs or (elapsed >= soft_secs and ends_sentence):
+                blocks.append((int(block_start), " ".join(block_lines)))
+                block_lines = []
+        if not block_lines:
+            block_start = timestamp
+        block_lines.append(text)
+    if block_lines:
+        blocks.append((int(block_start), " ".join(block_lines)))
     return blocks
 
 
