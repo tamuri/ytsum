@@ -456,7 +456,8 @@ def _stub_cached_run(monkeypatch):
 
 
 @pytest.fixture
-def stub_fresh_run(monkeypatch):
+def stub_fresh_run(monkeypatch, tmp_path):
+    monkeypatch.setattr(ytsum, "__file__", str(tmp_path / "ytsum.py"))
     info = dict(META, language="en", subtitles={"en": [{"ext": "json3"}]})
     captions = {"events": [
         {"tStartMs": 0, "segs": [{"utf8": "[Music] hello\nthere."}]},
@@ -513,6 +514,35 @@ def test_progress_fresh_download(stub_fresh_run, capsys):
     stub_fresh_run.assert_called_once()
     prompt = stub_fresh_run.call_args.args[0]
     assert "<transcript>\n[t=0] hello there.\n[t=30] general remarks.\n</transcript>" in prompt
+
+
+@pytest.mark.parametrize("has_cookies", [False, True])
+def test_yt_dlp_uses_cookies_beside_script(stub_fresh_run, monkeypatch, tmp_path, has_cookies):
+    script_dir = tmp_path / "script"
+    script_dir.mkdir()
+    script = script_dir / "ytsum.py"
+    script.touch()
+    entry_point = tmp_path / "ytsum"
+    entry_point.symlink_to(script)
+    monkeypatch.setattr(ytsum, "__file__", str(entry_point))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "cookies.txt").touch()
+    cookies = script_dir / "cookies.txt"
+    if has_cookies:
+        cookies.touch()
+
+    run = Mock(wraps=ytsum.run)
+    monkeypatch.setattr(ytsum, "run", run)
+    ytsum.fetch_transcript(META["id"])
+
+    assert run.call_count == 2
+    for call in run.call_args_list:
+        cmd = call.args[0]
+        if has_cookies:
+            index = cmd.index("--cookies")
+            assert cmd[index + 1] == str(cookies)
+        else:
+            assert "--cookies" not in cmd
 
 
 def test_progress_cached(monkeypatch, capsys):

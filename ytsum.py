@@ -234,11 +234,16 @@ def fetch_transcript(video_id: str) -> Transcript:
     Returns {"meta": {...}, "track": {...}, "pieces": [(start_seconds, text), ...]}.
     """
     require_tool("yt-dlp")
+    yt_dlp = ["yt-dlp", "--skip-download", "--no-warnings"]
+    cookies_file = Path(__file__).resolve().with_name("cookies.txt")
+    if cookies_file.is_file():
+        yt_dlp.extend(["--cookies", str(cookies_file)])
+
     url = f"https://www.youtube.com/watch?v={video_id}"
     with tempfile.TemporaryDirectory(prefix="ytsum-") as tmp:
         tmpdir = Path(tmp)
         logger.info("Fetching video information…")
-        proc = run(["yt-dlp", "-J", "--skip-download", "--no-warnings", "--no-playlist", url])
+        proc = run([*yt_dlp, "-J", "--no-playlist", url])
         if proc.returncode != 0:
             raise YtsumError(f"yt-dlp failed: {_last_line(proc.stderr)}")
         info_path = tmpdir / "info.json"
@@ -267,7 +272,7 @@ def fetch_transcript(video_id: str) -> Transcript:
 
         sub_flag = "--write-auto-subs" if is_auto else "--write-subs"
         proc = run([
-            "yt-dlp", "--load-info-json", str(info_path), "--skip-download", "--no-warnings",
+            *yt_dlp, "--load-info-json", str(info_path),
             sub_flag, "--sub-langs", f"^{re.escape(key)}$", "--sub-format", "json3",
             "-o", str(tmpdir / "sub"),
         ])
