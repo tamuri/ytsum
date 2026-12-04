@@ -392,11 +392,22 @@ def test_cli_dir_saves_file(tmp_path, monkeypatch, capsys):
     assert "[▶ 0:30](https://youtu.be/wjZofJX0v4M?t=30)" in note
 
 
-def test_cli_dir_with_transcript_only_is_usage_error():
-    assert ytsum.main(["wjZofJX0v4M", "--dir", "x", "--transcript-only"]) == 1
-
-
 # CLI
+
+@pytest.mark.parametrize("options,reason", [
+    (["--max-items", "0"], "must be at least 1"),
+    (["--max-words", "9"], "must be at least 10"),
+    (["--max-words", "many"], "expected an integer"),
+    (["--dir", "x", "--transcript-only"], "not allowed with argument --dir"),
+])
+def test_cli_invalid_options_are_usage_errors(options, reason, capsys):
+    with pytest.raises(SystemExit) as e:
+        ytsum.main([META["id"], *options])
+    assert e.value.code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("usage: ytsum")
+    assert reason in err
+
 
 def test_cli_bad_url_exit_code(capsys):
     assert ytsum.main(["https://example.com"]) == 1

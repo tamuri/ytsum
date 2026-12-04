@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date
 from pathlib import Path
 from typing import TypedDict, cast
@@ -911,15 +911,28 @@ def save_output(content: str, directory: Path, stem: str) -> Path:
 # CLI
 # --------------------------------------------------------------------------
 
+def int_at_least(minimum: int) -> Callable[[str], int]:
+    def parse_int(text: str) -> int:
+        try:
+            value = int(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"expected an integer, got {text!r}") from None
+        if value < minimum:
+            raise argparse.ArgumentTypeError(f"must be at least {minimum}")
+        return value
+
+    return parse_int
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="ytsum",
         description="Summarise a YouTube video's key points, ranked by importance, with timestamped links.",
     )
     p.add_argument("url", help="YouTube URL or 11-character video id")
-    p.add_argument("-n", "--max-items", type=int, default=8,
+    p.add_argument("-n", "--max-items", type=int_at_least(1), default=8,
                    help="requested maximum number of points (default 8). Warns if the summariser returns more")
-    p.add_argument("--max-words", type=int, default=None,
+    p.add_argument("--max-words", type=int_at_least(10), default=None,
                    help=f"total word limit for the summary including the glossary (default: "
                         f"{WORDS_FRACTION:.0%}% of the transcript's words, at least {MIN_WORDS}; "
                         f"at most {MAX_DEFAULT_WORDS}; a value given here is used as is). The summariser aims for it; "
@@ -928,10 +941,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--focus", help="what to focus on instead of the automatic guess, e.g. 'practical tips'")
     p.add_argument("--model", default=DEFAULT_MODEL,
                    help=f"model passed to the summariser (default {DEFAULT_MODEL})")
-    p.add_argument("--dir", type=Path, metavar="DIR",
-                   help="save to DIR/<video title>.md instead of printing; "
-                        "prints the saved path")
-    p.add_argument("--transcript-only", action="store_true", help="print the cleaned transcript and exit")
+    output = p.add_mutually_exclusive_group()
+    output.add_argument("--dir", type=Path, metavar="DIR",
+                        help="save to DIR/<video title>.md instead of printing; "
+                             "prints the saved path")
+    output.add_argument("--transcript-only", action="store_true", help="print the cleaned transcript and exit")
     p.add_argument("--no-cache", action="store_true", help="ignore and overwrite any cached transcript")
     p.add_argument("--keywords-file", type=Path, metavar="FILE",
                    help="JSON file of keywords used so far, offered to the summariser for reuse and updated after "
@@ -940,15 +954,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-q", "--quiet", action="store_true", help="don't show progress on stderr (errors still show)")
     p.add_argument("-v", "--verbose", action="store_true", help="also show commands and decisions on stderr")
     return p
-
-
-def check_args(args: argparse.Namespace) -> None:
-    if args.max_items < 1:
-        raise YtsumError("--max-items must be at least 1")
-    if args.max_words is not None and args.max_words < 10:
-        raise YtsumError("--max-words must be at least 10")
-    if args.dir and args.transcript_only:
-        raise YtsumError("--dir cannot be combined with --transcript-only")
 
 
 def write_output(summary: VideoSummary, directory: Path | None) -> None:
@@ -970,7 +975,6 @@ def main(argv: list[str] | None = None) -> int:
     configure_output(args.quiet, args.verbose)
     started = time.monotonic()
     try:
-        check_args(args)
         video_id = parse_video_id(args.url)
 
         transcript = get_transcript(video_id, use_cache=not args.no_cache)
