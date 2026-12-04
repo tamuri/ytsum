@@ -15,8 +15,7 @@ FIX = Path(__file__).parent / "fixtures"
 
 
 @pytest.fixture(autouse=True)
-def isolated_cache(tmp_path, monkeypatch):
-    """Never read or write the real transcript cache or keyword vocabulary."""
+def isolated_ytsum_storage(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
 
@@ -73,20 +72,28 @@ def test_prefers_original_asr_over_translated():
     assert ytsum.choose_track(meta([], ["en-orig", "fr", "de"], "en")) == ("en-orig", True)
 
 
-def test_english_wins_when_it_exists():
-    # Several "-orig" tracks (seen on a real English video): English, not the alphabetically first.
-    assert ytsum.choose_track(meta([], ["ar-orig", "en-orig", "ar", "en"])) == ("en-orig", True)
-    assert ytsum.choose_track(meta([], ["ar-orig", "en-orig", "ar", "en"], "ar")) == ("en-orig", True)
-    # Human-written English subtitles on a German video.
-    assert ytsum.choose_track(meta(["en"], ["de-orig", "en"], "de")) == ("en", False)
+@pytest.mark.parametrize("video_metadata,expected_track", [
+    pytest.param(meta([], ["ar-orig", "en-orig", "ar", "en"]), ("en-orig", True),
+                 id="original_english_beats_alphabetical_fallback"),
+    pytest.param(meta([], ["ar-orig", "en-orig", "ar", "en"], "ar"), ("en-orig", True),
+                 id="original_english_beats_video_language"),
+    pytest.param(meta(["en"], ["de-orig", "en"], "de"), ("en", False),
+                 id="manual_english_beats_original_german"),
+])
+def test_english_wins_when_it_exists(video_metadata, expected_track):
+    assert ytsum.choose_track(video_metadata) == expected_track
 
 
-def test_foreign_video_uses_original_language():
-    # German video without English captions of its own: use the German ones, not
-    # machine-translated English. The summariser translates the original track.
-    assert ytsum.choose_track(meta([], ["de-orig", "en", "fr"], "de")) == ("de-orig", True)
-    assert ytsum.choose_track(meta(["de"], ["de-orig", "en"], "de")) == ("de", False)
-    assert ytsum.choose_track(meta([], ["ar-orig", "de-orig", "en"], "de")) == ("de-orig", True)
+@pytest.mark.parametrize("video_metadata,expected_track", [
+    pytest.param(meta([], ["de-orig", "en", "fr"], "de"), ("de-orig", True),
+                 id="original_german_beats_translated_english"),
+    pytest.param(meta(["de"], ["de-orig", "en"], "de"), ("de", False),
+                 id="manual_german_beats_automatic_german"),
+    pytest.param(meta([], ["ar-orig", "de-orig", "en"], "de"), ("de-orig", True),
+                 id="video_language_beats_alphabetical_fallback"),
+])
+def test_foreign_video_uses_original_language(video_metadata, expected_track):
+    assert ytsum.choose_track(video_metadata) == expected_track
 
 
 def test_falls_back_to_any_track():
@@ -304,7 +311,6 @@ META = {"id": "wjZofJX0v4M", "title": "Transformers", "channel": "3B1B", "durati
 
 
 def summary_of(meta=META, video_type="", items=(), glossary=(), keywords=()):
-    """A summary dict as summarise() returns it."""
     return {"meta": meta, "video_type": video_type, "items": list(items), "glossary": list(glossary),
             "keywords": list(keywords)}
 
@@ -466,16 +472,18 @@ def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
 
 # Progress and cache
 
-DATA = {"meta": dict(META, upload_date=None, chapters=[]),
-        "track": {"auto": False, "lang": "en"},
-        "blocks": [(0, "hello there."), (30, "general remarks.")]}
+CACHED_TRANSCRIPT = {
+    "meta": dict(META, upload_date=None, chapters=[]),
+    "track": {"auto": False, "lang": "en"},
+    "blocks": [(0, "hello there."), (30, "general remarks.")],
+}
 
 
 def _stub_cached_run(monkeypatch):
     monkeypatch.setattr(ytsum, "run_summariser", Mock(return_value=VALID_SUMMARY_RESULT))
-    cache = ytsum.cache_file_for(DATA["meta"]["id"])
+    cache = ytsum.cache_file_for(CACHED_TRANSCRIPT["meta"]["id"])
     cache.parent.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps(DATA))
+    cache.write_text(json.dumps(CACHED_TRANSCRIPT))
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: pytest.fail("should use cache"))
 
 
@@ -509,14 +517,14 @@ SUMMARISING = f"Summarising ({ytsum.DEFAULT_MODEL}): 4 transcript words, limit 1
 
 
 def test_cli_warns_and_writes_summary_when_item_limit_is_exceeded(monkeypatch, capsys):
-    monkeypatch.setattr(ytsum, "fetch_transcript", Mock(return_value=DATA))
+    monkeypatch.setattr(ytsum, "fetch_transcript", Mock(return_value=CACHED_TRANSCRIPT))
     monkeypatch.setattr(ytsum.shutil, "which", lambda tool: "/bin/" + tool)
     run = Mock(return_value=CompletedProcess(
         "claude", 0, stdout=summariser_response(VALID_SUMMARY_RESULT),
     ))
     monkeypatch.setattr(ytsum, "run", run)
 
-    assert ytsum.main([DATA["meta"]["id"], "--max-items", "1", "--quiet"]) == 0
+    assert ytsum.main([CACHED_TRANSCRIPT["meta"]["id"], "--max-items", "1", "--quiet"]) == 0
     out, err = capsys.readouterr()
     assert "2. **Embeddings**" in out
     assert err == "Summariser returned 2 points, exceeding the requested maximum of 1.\n"
@@ -636,11 +644,11 @@ def test_progress_verbose_adds_debug_lines(monkeypatch, capsys):
 
 
 def test_transcript_cache(monkeypatch):
-    video_id = DATA["meta"]["id"]
-    fetch = Mock(return_value=DATA)
+    video_id = CACHED_TRANSCRIPT["meta"]["id"]
+    fetch = Mock(return_value=CACHED_TRANSCRIPT)
     monkeypatch.setattr(ytsum, "fetch_transcript", fetch)
     fresh = ytsum.get_transcript(video_id, read_cache=True)
-    assert fresh == DATA
+    assert fresh == CACHED_TRANSCRIPT
     cached_json = json.loads(ytsum.cache_file_for(video_id).read_text())
     assert cached_json["blocks"] == [[0, "hello there."], [30, "general remarks."]]
     assert ytsum.get_transcript(video_id, read_cache=True) == fresh
@@ -652,20 +660,20 @@ def test_transcript_cache(monkeypatch):
 @pytest.mark.parametrize("content", [
     "not json",
     "{}",
-    json.dumps(dict(DATA, meta=dict(DATA["meta"], chapters=[{"title": "Intro"}]))),
-    json.dumps(dict(DATA, track={"lang": "en", "auto": "false"})),
-    json.dumps(dict(DATA, blocks=[["0", "hello"]])),
+    json.dumps(dict(CACHED_TRANSCRIPT, meta=dict(CACHED_TRANSCRIPT["meta"], chapters=[{"title": "Intro"}]))),
+    json.dumps(dict(CACHED_TRANSCRIPT, track={"lang": "en", "auto": "false"})),
+    json.dumps(dict(CACHED_TRANSCRIPT, blocks=[["0", "hello"]])),
 ])
 def test_invalid_transcript_cache_is_replaced(monkeypatch, content):
-    video_id = DATA["meta"]["id"]
+    video_id = CACHED_TRANSCRIPT["meta"]["id"]
     cache = ytsum.cache_file_for(video_id)
     cache.parent.mkdir(parents=True)
     cache.write_text(content)
-    fetch = Mock(return_value=DATA)
+    fetch = Mock(return_value=CACHED_TRANSCRIPT)
     monkeypatch.setattr(ytsum, "fetch_transcript", fetch)
 
-    assert ytsum.get_transcript(video_id, read_cache=True) == DATA
-    assert ytsum.get_transcript(video_id, read_cache=True) == DATA
+    assert ytsum.get_transcript(video_id, read_cache=True) == CACHED_TRANSCRIPT
+    assert ytsum.get_transcript(video_id, read_cache=True) == CACHED_TRANSCRIPT
     fetch.assert_called_once_with(video_id)
 
 
@@ -702,10 +710,10 @@ def test_run_does_not_modify_summary_result(monkeypatch):
 
 
 @pytest.mark.parametrize("summary_words,expected_items", [
-    (40, 3),   # 3 items x 45 = 135 words: over 120 but within 150% (180) -> kept as is
-    (55, 3),   # 3 x 60 = 180: exactly 150% -> kept as is
-    (56, 2),   # 3 x 61 = 183: more than 150% -> lowest-ranked point dropped
-    (95, 1),   # 3 x 100 = 300: 2 items = 200 > 180 -> only the top point is kept
+    pytest.param(40, 3, id="over_target_within_threshold"),
+    pytest.param(55, 3, id="at_threshold"),
+    pytest.param(56, 2, id="just_over_threshold"),
+    pytest.param(95, 1, id="only_top_point_fits"),
 ])
 def test_trim_only_above_150_percent(monkeypatch, capsys, summary_words, expected_items):
     long = {"video_type": "talk", "keywords": [], "glossary": [], "items": [item(5, summary_words, n) for n in range(3)]}
@@ -790,10 +798,10 @@ def test_vocab_for_prompt_keeps_most_used(monkeypatch):
 
 
 def test_build_prompt_lists_known_keywords():
-    p = ytsum.build_prompt(DATA, max_items=3, word_budget=100, focus=None,
+    p = ytsum.build_prompt(CACHED_TRANSCRIPT, max_items=3, word_budget=100, focus=None,
                            known_keywords=["ai", "physics"])
     assert "Existing keywords (reuse where they fit): ai, physics" in p
-    p = ytsum.build_prompt(DATA, max_items=3, word_budget=100, focus=None)
+    p = ytsum.build_prompt(CACHED_TRANSCRIPT, max_items=3, word_budget=100, focus=None)
     assert "Existing keywords: none yet" in p
 
 
