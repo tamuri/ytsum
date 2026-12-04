@@ -176,7 +176,7 @@ def test_call_claude_recovers_on_retry(monkeypatch, bad):
     ])
     monkeypatch.setattr(ytsum, "run", run)
 
-    assert ytsum.call_claude("prompt", "sonnet", max_items=2) == GOOD
+    assert ytsum.run_summariser("prompt", "sonnet", max_items=2) == GOOD
     assert run.call_count == 2
 
 
@@ -188,7 +188,7 @@ def test_call_claude_reports_last_error_after_retry(monkeypatch):
     monkeypatch.setattr(ytsum, "run", run)
 
     with pytest.raises(ytsum.YtsumError, match=r"summarisation failed: .*structured_output\.keywords"):
-        ytsum.call_claude("prompt", "sonnet", max_items=2)
+        ytsum.run_summariser("prompt", "sonnet", max_items=2)
     assert run.call_count == 2
 
 
@@ -339,7 +339,7 @@ def test_cli_dir_saves_file(tmp_path, monkeypatch, capsys):
             "pieces": [[0.0, "hello."], [30.0, "world."]]}
     monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: GOOD)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: GOOD)
     assert ytsum.main(["wjZofJX0v4M", "--dir", str(tmp_path)]) == 0
     saved = tmp_path / "A B C.md"
     assert capsys.readouterr().out.strip() == str(saved)
@@ -377,7 +377,7 @@ def test_cli_default_word_limit_scales_with_transcript(monkeypatch, capsys):
     calls = []
     monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
-    monkeypatch.setattr(ytsum, "call_claude", lambda prompt, *a, **k: calls.append(prompt) or long_items)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda prompt, *a, **k: calls.append(prompt) or long_items)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert done_stats(capsys.readouterr().err)[1] <= 375  # 150% of the 250-word limit
     assert "Word budget (titles + summaries + glossary combined): 250 words" in calls[0]
@@ -401,7 +401,7 @@ def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
             "pieces": [[float(n), " ".join(["w"] * 1000)] for n in range(30)]}  # 30,000 words
     monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
     monkeypatch.setattr(ytsum, "fetch_transcript", lambda *a, **k: data)
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: big)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: big)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert done_stats(capsys.readouterr().err)[1] <= 1125  # default 750 is capped (150% = 1,125)
     assert ytsum.main(["wjZofJX0v4M", "--max-words", "1200"]) == 0
@@ -412,7 +412,7 @@ def test_cli_max_words_can_exceed_default_cap(monkeypatch, capsys):
 
 def _stub_run(monkeypatch, data, fresh: bool):
     monkeypatch.setattr(ytsum.shutil, "which", lambda t: "/bin/" + t)
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: GOOD)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: GOOD)
     if fresh:
         def fake_fetch(*a, **k):
             ytsum.say("Fetching video information…")
@@ -508,7 +508,7 @@ def test_progress_quiet(monkeypatch, capsys):
 def test_progress_reports_trimming(monkeypatch, capsys):
     long = {"video_type": "talk", "keywords": [], "glossary": [], "items": [item(5, 100, n) for n in range(3)]}
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: long)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: long)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert "Summary is 315 words, more than 150% of the 120-word limit; dropping the lowest-ranked points" \
         in capsys.readouterr().err
@@ -517,7 +517,7 @@ def test_progress_reports_trimming(monkeypatch, capsys):
 def test_progress_done_line_singular(monkeypatch, capsys):
     one = {"video_type": "talk", "keywords": [], "items": [GOOD["items"][0]], "glossary": [GOOD["glossary"][0]]}
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: one)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: one)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert "Done: 1 point, 14 words, 1 glossary term, in " in capsys.readouterr().err
 
@@ -525,7 +525,7 @@ def test_progress_done_line_singular(monkeypatch, capsys):
 def test_run_does_not_modify_claude_answer(monkeypatch):
     answer = json.loads(json.dumps(GOOD))
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: answer)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: answer)
     assert ytsum.main(["wjZofJX0v4M", "-q", "--max-words", "10"]) == 0  # trims and links
     assert answer == GOOD
 
@@ -540,7 +540,7 @@ def test_trim_only_above_150_percent(monkeypatch, capsys, summary_words, expecte
     long = {"video_type": "talk", "keywords": [], "glossary": [], "items": [item(5, summary_words, n) for n in range(3)]}
     _stub_run(monkeypatch, DATA, fresh=False)
     calls = []
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: calls.append(a) or long)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: calls.append(a) or long)
     assert ytsum.main(["wjZofJX0v4M"]) == 0
     assert len(calls) == 1
     assert done_stats(capsys.readouterr().err) == (expected_items, expected_items * (5 + summary_words))
@@ -605,7 +605,7 @@ def test_cli_broken_keywords_file_is_not_overwritten(tmp_path, monkeypatch, caps
     kw_file = tmp_path / "keywords.json"
     kw_file.write_text('{"ai": 3,')
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: pytest.fail("should stop before calling claude"))
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: pytest.fail("should stop before calling claude"))
     assert ytsum.main(["wjZofJX0v4M", "--keywords-file", str(kw_file)]) != 0
     assert "cannot read keywords file" in capsys.readouterr().err
     assert kw_file.read_text() == '{"ai": 3,'
@@ -637,9 +637,9 @@ def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
     kw_file.parent.mkdir()
     kw_file.write_text('{"machine-learning": 4, "physics": 1}')
     prompts = []
-    answer = dict(GOOD, keywords=["machine-learning", "transformers"])  # as call_claude returns them: cleaned
+    answer = dict(GOOD, keywords=["machine-learning", "transformers"])  # as run_summariser returns them: cleaned
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "call_claude", lambda prompt, *a, **k: prompts.append(prompt) or answer)
+    monkeypatch.setattr(ytsum, "run_summariser", lambda prompt, *a, **k: prompts.append(prompt) or answer)
     assert ytsum.main(["wjZofJX0v4M", "--keywords-file", str(kw_file)]) == 0
     out, err = capsys.readouterr()
     assert "Existing keywords (reuse where they fit): machine-learning, physics" in prompts[0]
@@ -650,14 +650,14 @@ def test_cli_keywords_flow(tmp_path, monkeypatch, capsys):
 
 def test_cli_default_keywords_file_location(monkeypatch, tmp_path):
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: dict(GOOD, keywords=["ai"]))
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: dict(GOOD, keywords=["ai"]))
     assert ytsum.main(["wjZofJX0v4M", "-q"]) == 0
     assert json.loads((tmp_path / "data" / "ytsum" / "keywords.json").read_text()) == {"ai": 1}
 
 
 def test_cli_failed_run_does_not_record_keywords(monkeypatch, tmp_path):
     _stub_run(monkeypatch, DATA, fresh=False)
-    monkeypatch.setattr(ytsum, "call_claude", lambda *a, **k: dict(GOOD, keywords=["ai"]))
+    monkeypatch.setattr(ytsum, "run_summariser", lambda *a, **k: dict(GOOD, keywords=["ai"]))
     bad_dir = tmp_path / "file"
     bad_dir.write_text("not a directory")
     assert ytsum.main(["wjZofJX0v4M", "-q", "--dir", str(bad_dir)]) == 1

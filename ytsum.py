@@ -510,7 +510,7 @@ class GlossaryEntry(TypedDict):
     definition: str
 
 
-class ClaudeResult(TypedDict):
+class SummaryResult(TypedDict):
     video_type: str
     items: list[SummaryItem]
     glossary: list[GlossaryEntry]
@@ -589,7 +589,7 @@ def build_prompt(data: Transcript, blocks: list[tuple[int, str]], *, max_items: 
     return "\n".join(lines)
 
 
-def parse_claude_output(stdout: str) -> ClaudeResult:
+def parse_claude_output(stdout: str) -> SummaryResult:
     """Parse `claude -p --output-format json` output into the structured result, keywords cleaned."""
     try:
         envelope = json.loads(stdout)
@@ -625,7 +625,7 @@ def parse_claude_output(stdout: str) -> ClaudeResult:
     if not isinstance(keywords, list) or any(not isinstance(keyword, str) for keyword in keywords):
         raise ValueError("claude structured_output.keywords must be a list of strings")
     out["keywords"] = _clean_keywords(keywords)
-    return cast(ClaudeResult, out)
+    return cast(SummaryResult, out)
 
 
 def _clean_keywords(raw: list[str]) -> list[str]:
@@ -637,7 +637,7 @@ def _clean_keywords(raw: list[str]) -> list[str]:
     return seen
 
 
-def call_claude(prompt: str, model: str, max_items: int) -> ClaudeResult:
+def run_summariser(prompt: str, model: str, max_items: int) -> SummaryResult:
     cmd = [
         "claude", "-p",
         "--model", model,
@@ -889,7 +889,7 @@ def summarise(data: Transcript, blocks: list[tuple[int, str]], vocab: dict[str, 
     prompt = build_prompt(data, blocks, max_items=max_items, word_budget=max_words, focus=focus,
                           known_keywords=vocab_for_prompt(vocab))
     say(f"Summarising with claude ({model}): {transcript_words:,} transcript words, limit {max_words} words…")
-    result = call_claude(prompt, model, max_items)
+    result = run_summariser(prompt, model, max_items)
 
     items = result["items"]
     glossary: Sequence[GlossaryEntry] = result["glossary"]
